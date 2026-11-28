@@ -3,6 +3,8 @@ import logging
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -11,8 +13,10 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 
 from app.api.router import api_router
+from app.brokers.deriv.adapter import DerivMarketDataAdapter
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.services.market_data import MarketDataService
 
 logger = logging.getLogger("binarytrader.http")
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -36,7 +40,6 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         except Exception:
-            # Do not serialize exception text: upstream exceptions may contain secrets.
             logger.error("unhandled_http_error", extra={"request_id": request_id})
             response = JSONResponse(
                 status_code=500,
@@ -66,14 +69,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Create an independently configurable FastAPI application."""
     resolved = settings or get_settings()
     configure_logging(resolved.log_level)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        service = getattr(application.state, "market_data_service", None)
+        owns_service = False
+        if service is None and resolved.market_data_enabled:
+            adapter = DerivMarketDataAdapter(
+                websocket_url=resolved.deriv_public_ws_url,
+            )
+            service = MarketDataService(
+                adapter=adapter,
+                stale_after_seconds=resolved.market_stale_after_seconds,
+                reconnect_initial_seconds=resolved.market_reconnect_initial_seconds,
+                reconnect_max_seconds=resolved.market_reconnect_max_seconds,
+            )
+            application.state.market_data_service = service
+            owns_service = True
+            try:
+                await service.start()
+                for symbol in resolved.market_watch_symbols:
+                    service.watch(symbol)
+            except Exception:
+                logger.warning("market_data_startup_degraded", exc_info=False)
+                service.monitor.mark_degraded()
+        try:
+            yield
+        finally:
+            if owns_service and service is not None:
+                await service.close()
+                application.state.market_data_service = None
+
     app = FastAPI(
         title="BinaryTrader API",
         version="0.1.0",
         description=(
-            "Read-only foundation. Broker integration and execution are not enabled."
+            "Read-only market-data API. Authenticated trading and order execution are disabled."
         ),
         docs_url="/docs" if resolved.environment != "production" else None,
         redoc_url=None,
+        lifespan=lifespan,
     )
     app.add_middleware(
         RequestContextMiddleware,
@@ -86,11 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_origins=list(resolved.allowed_origins),
             allow_credentials=False,
             allow_methods=["GET", "HEAD", "OPTIONS"],
-            allow_headers=[
-                "Accept",
-                "Content-Type",
-                resolved.request_id_header,
-            ],
+            allow_headers=["Accept", "Content-Type", resolved.request_id_header],
         )
 
     @app.exception_handler(RequestValidationError)

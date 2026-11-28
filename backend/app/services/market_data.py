@@ -68,7 +68,8 @@ class MarketDataService:
         monitor_status = self.monitor.snapshot()
         state = (
             monitor_status.state
-            if monitor_status.state.value in {"reconnecting", "degraded"}
+            if monitor_status.state.value
+            in {"connecting", "subscribed", "reconnecting", "degraded"}
             else adapter_status.state
         )
         return monitor_status.model_copy(
@@ -84,6 +85,10 @@ class MarketDataService:
         )
 
     def watch(self, symbol: str) -> None:
+        if not self._instruments:
+            raise RuntimeError("Discover active instruments before starting a feed watch.")
+        if not any(item.symbol == symbol and item.is_active for item in self._instruments):
+            raise ValueError("Only provider-discovered active instruments can be watched.")
         if symbol in self._tasks and not self._tasks[symbol].done():
             return
         self._stopping = False
@@ -105,6 +110,24 @@ class MarketDataService:
                 raise RuntimeError("Tick stream ended unexpectedly.")
             except asyncio.CancelledError:
                 raise
+            except BrokerAdapterError as exc:
+                if self._stopping:
+                    return
+                if not exc.error.retryable:
+                    self.monitor.mark_degraded()
+                    logger.error(
+                        "market_feed_stopped_non_retryable",
+                        extra={"symbol": symbol, "provider_code": exc.error.code},
+                    )
+                    return
+                self.monitor.mark_reconnecting()
+                logger.warning(
+                    "market_feed_reconnecting",
+                    extra={"symbol": symbol, "provider_code": exc.error.code},
+                )
+                await self.adapter.close()
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, self.reconnect_max)
             except Exception as exc:
                 if self._stopping:
                     return

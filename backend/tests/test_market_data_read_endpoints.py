@@ -171,3 +171,37 @@ def test_instrument_discovery_failure_blocks_symbol_specific_endpoints() -> None
     assert response.status_code == 502
     assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
     assert "provider discovery details" not in response.text
+
+def test_history_normalizes_instrument_discovery_failure() -> None:
+    class BrokenDiscoveryAdapter(ContractFixtureAdapter):
+        async def list_active_instruments(self):
+            raise OSError("private discovery details")
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BrokenDiscoveryAdapter())
+
+    response = TestClient(app).get(
+        "/api/v1/market/instruments/TEST_SYMBOL/history"
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
+    assert "private discovery details" not in response.text
+
+
+def test_sse_normalizes_instrument_discovery_failure_before_streaming() -> None:
+    class BrokenDiscoveryAdapter(ContractFixtureAdapter):
+        async def list_active_instruments(self):
+            raise OSError("private discovery details")
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BrokenDiscoveryAdapter())
+
+    response = TestClient(app).get(
+        "/api/v1/market/instruments/TEST_SYMBOL/stream"
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
+    assert "private discovery details" not in response.text
+\n

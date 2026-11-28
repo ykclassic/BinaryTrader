@@ -22,6 +22,7 @@ from app.domain.models import (
     BrokerEnvironment,
     BrokerError,
     BrokerMetadata,
+    ContractCapability,
     FeedState,
     FeedStatus,
     Instrument,
@@ -134,7 +135,9 @@ class DerivMarketDataAdapter:
             raise self._protocol_error("Active-symbol response was malformed.")
         return tuple(normalize_instrument(cast(dict[str, Any], row)) for row in records)
 
-    async def get_contract_capabilities(self, symbol: str):
+    async def get_contract_capabilities(
+        self, symbol: str
+    ) -> tuple[ContractCapability, ...]:
         response = await self._request({"contracts_for": symbol})
         records = response.get("contracts_for")
         if not isinstance(records, dict):
@@ -196,7 +199,7 @@ class DerivMarketDataAdapter:
             raise self._connection_error(RuntimeError("socket unavailable"))
         self._next_request_id += 1
         request_id = self._next_request_id
-        future = asyncio.get_running_loop().create_future()
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
         try:
             await socket.send(json.dumps({**payload, "req_id": request_id}))
@@ -261,6 +264,14 @@ class DerivMarketDataAdapter:
                         queue.get_nowait()
                     except asyncio.QueueEmpty:
                         pass
+                    queue.put_nowait(
+                        self._normalized_adapter_error(
+                            "SUBSCRIBER_OVERFLOW",
+                            "Tick consumer fell behind; the stream was stopped to avoid silent data loss.",
+                            True,
+                        )
+                    )
+                    continue
                 queue.put_nowait(tick)
 
     def _fail_pending(self, error: BrokerAdapterError) -> None:

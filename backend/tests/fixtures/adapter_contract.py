@@ -1,7 +1,7 @@
 """Shared behavioral contract fixture for any MarketDataAdapter implementation."""
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import AsyncIterator, Sequence
 
 from app.domain.models import (
     BrokerEnvironment,

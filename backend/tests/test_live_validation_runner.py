@@ -3,7 +3,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from app.domain.models import Instrument, Tick
-from scripts.validate_deriv_public_feed import choose_instruments, percentile, summarize_ticks
+from scripts.validate_deriv_public_feed import (
+    choose_instruments,
+    instrument_validation_passed,
+    percentile,
+    summarize_ticks,
+)
 
 
 def make_tick(received_offset_ms: int, provider_offset_ms: int) -> Tick:
@@ -62,3 +67,21 @@ def test_choose_instruments_rejects_unknown_or_inactive_explicit_symbol() -> Non
         assert "not returned as active" in str(exc)
     else:
         raise AssertionError("Expected inactive symbol to be rejected.")
+
+
+
+def test_zero_selected_instruments_never_pass_validation() -> None:
+    assert not instrument_validation_passed(0, [])
+
+
+def test_instrument_validation_requires_evidence_for_every_selected_symbol() -> None:
+    complete = [
+        {"contract_capabilities": {"retrieved": True}, "historical_ticks": {"retrieved": True}},
+        {"contract_capabilities": {"retrieved": True}, "historical_ticks": {"retrieved": True}},
+    ]
+    assert instrument_validation_passed(2, complete)
+    assert not instrument_validation_passed(2, complete[:1])
+    incomplete = [
+        {"contract_capabilities": {"retrieved": False}, "historical_ticks": {"retrieved": True}},
+    ]
+    assert not instrument_validation_passed(1, incomplete)

@@ -13,6 +13,7 @@ import math
 import sys
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -46,7 +47,7 @@ def summarize_ticks(ticks: list[Tick]) -> dict[str, Any]:
     """Summarize local receive cadence and provider-to-receive timestamp deltas."""
     receive_intervals_ms = [
         (current.received_at - previous.received_at).total_seconds() * 1000
-        for previous, current in zip(ticks, ticks[1:])
+        for previous, current in pairwise(ticks)
     ]
     timestamp_deltas_ms = [
         (tick.received_at - tick.provider_timestamp).total_seconds() * 1000

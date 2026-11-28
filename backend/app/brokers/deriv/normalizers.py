@@ -41,6 +41,23 @@ def _required_text(value: Any, field: str) -> str:
     return value.strip()
 
 
+def _provider_bool(value: Any, default: bool) -> bool:
+    """Parse common boolean encodings without treating the string '0' as true."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes"}:
+            return True
+        if normalized in {"0", "false", "no", ""}:
+            return False
+    raise ValueError("Deriv response contains an invalid boolean field.")
+
+
 def normalize_instrument(raw: dict[str, Any]) -> Instrument:
     """Normalize one active-symbol record."""
     symbol = _required_text(raw.get("symbol"), "symbol")
@@ -54,7 +71,7 @@ def normalize_instrument(raw: dict[str, Any]) -> Instrument:
         symbol=symbol,
         display_name=_required_text(display_name, "display_name"),
         market=market if isinstance(market, str) and market else None,
-        is_active=not bool(suspended) and bool(available),
+        is_active=not _provider_bool(suspended, False) and _provider_bool(available, True),
         quote_currency=quote_currency if isinstance(quote_currency, str) else None,
     )
 

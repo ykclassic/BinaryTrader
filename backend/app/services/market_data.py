@@ -4,6 +4,7 @@ import logging
 from collections.abc import Sequence
 
 from app.brokers.base.protocols import MarketDataAdapter
+from app.domain.errors import BrokerAdapterError
 from app.domain.models import FeedStatus, Instrument
 from app.services.feed_monitor import FeedMonitor
 

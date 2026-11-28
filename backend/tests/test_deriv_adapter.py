@@ -276,3 +276,26 @@ async def test_subscribe_error_removes_local_queue(fake_socket: FakeWebSocket) -
         await anext(adapter.subscribe_ticks("BAD_SYMBOL"))
     assert not adapter._queues
     await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_adapter_metadata_declares_public_market_data_only() -> None:
+    adapter = DerivMarketDataAdapter()
+    metadata = adapter.metadata
+    assert metadata.provider == "deriv"
+    assert metadata.api_version == "public-options-websocket"
+    assert metadata.supported_environments
+
+
+@pytest.mark.asyncio
+async def test_historical_response_missing_history_is_rejected(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter()
+
+    async def missing_history(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        return {"msg_type": "history"}
+
+    adapter._request = missing_history  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError):
+        await adapter.get_historical_ticks("1HZ100V")
+    await adapter.close()

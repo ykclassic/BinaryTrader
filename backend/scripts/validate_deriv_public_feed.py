@@ -144,9 +144,18 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
         "controlled_reconnect": {},
         "stale_feed_validation": {},
         "limitations": [
-            "Provider-to-receive timestamp deltas include unknown clock offset and provider timestamp precision; they are not calibrated one-way network latency.",
-            "The disconnect test is client-initiated and validates reconnect/resubscription, not an uncontrolled network partition.",
-            "A finite observation window does not establish long-term availability or suitability for 5-second contracts.",
+            (
+                "Provider-to-receive timestamp deltas include unknown clock offset and "
+                "provider timestamp precision; they are not calibrated one-way network latency."
+            ),
+            (
+                "The disconnect test is client-initiated and validates reconnect/"
+                "resubscription, not an uncontrolled network partition."
+            ),
+            (
+                "A finite observation window does not establish long-term availability "
+                "or suitability for 5-second contracts."
+            ),
         ],
     }
     adapter = DerivMarketDataAdapter(websocket_url=DEFAULT_PUBLIC_WS_URL)
@@ -221,6 +230,7 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
         collectors: list[asyncio.Task[None]] = []
         streams: list[AsyncIterator[Tick]] = []
         all_ticks = {instrument.symbol: [] for instrument in selected}
+        collector_errors: dict[str, dict[str, str]] = {}
         try:
             for instrument in selected:
                 stream = adapter.subscribe_ticks(instrument.symbol)
@@ -238,17 +248,24 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
                 if not task.done():
                     task.cancel()
             if collectors:
-                await asyncio.gather(*collectors, return_exceptions=True)
+                results = await asyncio.gather(*collectors, return_exceptions=True)
+                for instrument, result in zip(selected, results, strict=True):
+                    if isinstance(result, Exception) and not isinstance(
+                        result, asyncio.CancelledError
+                    ):
+                        collector_errors[instrument.symbol] = error_record(result)
             for stream in streams:
                 await stream.aclose()
 
         for instrument in selected:
             ticks = all_ticks[instrument.symbol]
             report["stream_observations"][instrument.symbol] = summarize_ticks(ticks)
+        report["stream_errors"] = collector_errors
         report["checks"]["live_tick_retrieval"] = {
-            "passed": any(all_ticks.values()),
+            "passed": all(bool(values) for values in all_ticks.values()),
             "total_ticks_received": sum(len(values) for values in all_ticks.values()),
             "symbols_with_ticks": [symbol for symbol, values in all_ticks.items() if values],
+            "selected_symbol_count": len(selected),
         }
 
         # A controlled close followed by a fresh handshake and new subscription.

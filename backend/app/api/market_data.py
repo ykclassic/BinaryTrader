@@ -24,6 +24,18 @@ def _service(request: Request) -> MarketDataService:
     return service
 
 
+async def _require_active_instrument(service: MarketDataService, symbol: str) -> None:
+    try:
+        instruments = await service.list_instruments()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "MARKET_DATA_PROVIDER_UNAVAILABLE"},
+        ) from exc
+    if not any(item.symbol == symbol and item.is_active for item in instruments):
+        raise HTTPException(status_code=404, detail={"code": "INSTRUMENT_NOT_FOUND"})
+
+
 @router.get("/instruments", response_model=list[Instrument])
 async def list_instruments(request: Request, refresh: bool = False) -> list[Instrument]:
     try:
@@ -45,9 +57,7 @@ async def feed_status(request: Request) -> FeedStatus:
 @router.get("/instruments/{symbol}/contracts", response_model=list[ContractCapability])
 async def contract_capabilities(request: Request, symbol: str) -> list[ContractCapability]:
     service = _service(request)
-    instruments = await service.list_instruments()
-    if not any(item.symbol == symbol and item.is_active for item in instruments):
-        raise HTTPException(status_code=404, detail={"code": "INSTRUMENT_NOT_FOUND"})
+    await _require_active_instrument(service, symbol)
     try:
         return list(await service.adapter.get_contract_capabilities(symbol))
     except Exception as exc:

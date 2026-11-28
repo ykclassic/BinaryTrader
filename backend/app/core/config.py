@@ -19,7 +19,9 @@ class Settings(BaseSettings):
         default="/api/v1", pattern=r"^/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+$"
     )
     allowed_origins: tuple[str, ...] = ()
-    request_id_header: str = Field(default="X-Request-ID", min_length=1, max_length=64)
+    request_id_header: str = Field(
+        default="X-Request-ID", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$"
+    )
 
 
 @lru_cache(maxsize=1)

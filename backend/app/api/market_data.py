@@ -76,8 +76,10 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
     async def events() -> AsyncIterator[str]:
         try:
             async for tick in service.adapter.subscribe_ticks(symbol):
+                service.monitor.record_tick(tick)
                 yield f"event: tick\ndata: {tick.model_dump_json()}\n\n"
         except Exception:
+            service.monitor.mark_degraded()
             yield 'event: feed_error\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\n\n'
 
     return StreamingResponse(events(), media_type="text/event-stream", headers={

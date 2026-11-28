@@ -253,17 +253,6 @@ Phase 1 is complete only when:
 - API/UI verification: API tested with FastAPI TestClient and a fixture adapter; UI not implemented.
 - Security boundary verification: No account authentication, trade scope or execution endpoints in this milestone.
 - Known limitations: No live Deriv integration evidence, frontend dashboard, or deployment.
-- Active-symbol count:
-- Contract-capability samples:
-- Historical tick test:
-- Live tick test:
-- Observed tick cadence:
-- Median/p95 receive latency:
-- Disconnect/reconnect test:
-- Stale-data test:
-- API/UI verification:
-- Security boundary verification:
-- Known limitations:
-- Phase 2 blockers:
+- Phase 2 blockers: Live provider validation, frontend foundation and dashboard implementation.
 
 Do not fill unknown values with estimates. Mark them not measured.

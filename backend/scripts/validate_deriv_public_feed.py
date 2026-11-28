@@ -264,10 +264,14 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
             report["stream_observations"][instrument.symbol] = summarize_ticks(ticks)
         report["stream_errors"] = collector_errors
         report["checks"]["live_tick_retrieval"] = {
-            "passed": all(bool(values) for values in all_ticks.values()),
+            "passed": (
+                all(bool(values) for values in all_ticks.values())
+                and not collector_errors
+            ),
             "total_ticks_received": sum(len(values) for values in all_ticks.values()),
             "symbols_with_ticks": [symbol for symbol, values in all_ticks.items() if values],
             "selected_symbol_count": len(selected),
+            "collector_errors": collector_errors,
         }
 
         # A controlled close followed by a fresh handshake and new subscription.

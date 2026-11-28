@@ -6,7 +6,15 @@ import pytest
 from pydantic import ValidationError
 
 from app.domain.errors import CapabilityNotSupportedError
-from app.domain.models import ContractCapability, FeedState, Instrument, Tick
+from app.brokers.base.protocols import MarketDataAdapter
+from app.domain.models import (
+    BrokerEnvironment,
+    BrokerMetadata,
+    ContractCapability,
+    FeedState,
+    Instrument,
+    Tick,
+)
 
 
 def test_instrument_is_provider_neutral_and_immutable() -> None:
@@ -55,3 +63,47 @@ def test_feed_state_is_provider_independent() -> None:
 def test_unsupported_capability_is_explicit() -> None:
     with pytest.raises(CapabilityNotSupportedError):
         raise CapabilityNotSupportedError("historical candle retrieval is not supported")
+
+
+class StubMarketDataAdapter:
+    """Minimal provider-independent adapter used to verify protocol compatibility."""
+
+    @property
+    def metadata(self) -> BrokerMetadata:
+        return BrokerMetadata(
+            provider="fixture-provider",
+            api_version="v1",
+            supported_environments=(BrokerEnvironment.SANDBOX,),
+        )
+
+    async def list_active_instruments(self):
+        return ()
+
+    async def get_contract_capabilities(self, symbol: str):
+        del symbol
+        return ()
+
+    async def get_historical_ticks(self, symbol: str, *, start=None, count: int = 100):
+        del symbol, start, count
+        return ()
+
+    async def subscribe_ticks(self, symbol: str):
+        del symbol
+        if False:
+            yield  # pragma: no cover
+
+
+def test_broker_metadata_is_provider_neutral() -> None:
+    metadata = BrokerMetadata(
+        provider="fixture-provider",
+        supported_environments=(BrokerEnvironment.SANDBOX, BrokerEnvironment.PRODUCTION),
+    )
+    assert metadata.provider == "fixture-provider"
+    assert len(metadata.supported_environments) == 2
+
+
+def test_market_data_adapter_protocol_has_no_execution_methods() -> None:
+    adapter = StubMarketDataAdapter()
+    assert isinstance(adapter, MarketDataAdapter)
+    assert not hasattr(adapter, "buy")
+    assert not hasattr(adapter, "sell")

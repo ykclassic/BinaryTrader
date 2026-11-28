@@ -31,6 +31,10 @@ class FeedMonitor:
         self.state = FeedState.SUBSCRIBED
         self.active_subscriptions = count
 
+    def mark_stream_recovered(self) -> None:
+        """Restore feed state after an accepted tick proves the stream is healthy."""
+        self.state = FeedState.SUBSCRIBED
+
     def mark_reconnecting(self) -> None:
         self.state = FeedState.RECONNECTING
         self.reconnect_count += 1

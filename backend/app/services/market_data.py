@@ -54,7 +54,14 @@ class MarketDataService:
 
     async def list_instruments(self, refresh: bool = False) -> Sequence[Instrument]:
         if refresh or not self._instruments:
-            self._instruments = tuple(await self.adapter.list_active_instruments())
+            self.monitor.mark_connecting()
+            try:
+                await self.adapter.connect()
+                self._instruments = tuple(await self.adapter.list_active_instruments())
+                self.monitor.mark_connected()
+            except Exception:
+                self.monitor.mark_degraded()
+                raise
         return self._instruments
 
     async def get_feed_status(self) -> FeedStatus:

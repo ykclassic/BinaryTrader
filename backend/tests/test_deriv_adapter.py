@@ -144,3 +144,132 @@ async def test_adapter_connection_status_is_explicit(fake_socket: FakeWebSocket)
     status = await adapter.get_feed_status()
     assert status.state.value == "connected"
     await adapter.close()
+
+
+
+@pytest.mark.asyncio
+async def test_connection_failure_is_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fail_connect(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise OSError("network details are not exposed")
+
+    monkeypatch.setattr(adapter_module, "connect", fail_connect)
+    adapter = DerivMarketDataAdapter()
+    with pytest.raises(BrokerAdapterError) as captured:
+        await adapter.connect()
+    assert captured.value.error.code == "CONNECTION_ERROR"
+    assert captured.value.error.retryable
+    assert "network details" not in captured.value.error.message
+
+
+@pytest.mark.asyncio
+async def test_historical_tick_arguments_are_validated(fake_socket: FakeWebSocket) -> None:
+    from datetime import datetime
+
+    adapter = DerivMarketDataAdapter()
+    with pytest.raises(ValueError):
+        await adapter.get_historical_ticks("1HZ100V", count=0)
+    with pytest.raises(ValueError):
+        await adapter.get_historical_ticks("1HZ100V", start=datetime(2026, 1, 1))
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_malformed_provider_responses_are_normalized(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter()
+
+    async def bad_symbols(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        return {"active_symbols": None}
+
+    adapter._request = bad_symbols  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError) as symbols_error:
+        await adapter.list_active_instruments()
+    assert symbols_error.value.error.code == "INVALID_PROVIDER_RESPONSE"
+
+    async def bad_contracts(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        return {"contracts_for": {"unexpected": []}}
+
+    adapter._request = bad_contracts  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError):
+        await adapter.get_contract_capabilities("1HZ100V")
+
+    async def bad_history(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        return {"history": {"prices": ["1"], "times": []}}
+
+    adapter._request = bad_history  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError):
+        await adapter.get_historical_ticks("1HZ100V")
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_subscriber_queue_overflow_fails_closed() -> None:
+    import asyncio
+
+    from app.domain.errors import BrokerAdapterError
+
+    adapter = DerivMarketDataAdapter()
+    queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=1)
+    queue.put_nowait(None)
+    adapter._queues["1HZ100V"].add(queue)
+    adapter._dispatch_message(
+        {"tick": {"symbol": "1HZ100V", "quote": "1.25", "epoch": 1767225600}}
+    )
+    error = queue.get_nowait()
+    assert isinstance(error, BrokerAdapterError)
+    assert error.error.code == "SUBSCRIBER_OVERFLOW"
+
+
+@pytest.mark.asyncio
+async def test_request_timeout_is_normalized(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter(request_timeout_seconds=0.01)
+
+    async def no_response(raw: str) -> None:
+        fake_socket.sent.append(json.loads(raw))
+
+    fake_socket.send = no_response  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError) as captured:
+        await adapter._request({"active_symbols": "full"})
+    assert captured.value.error.code == "REQUEST_TIMEOUT"
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_reader_ignores_invalid_json_and_updates_last_message(fake_socket: FakeWebSocket) -> None:
+    import asyncio
+
+    adapter = DerivMarketDataAdapter()
+    await adapter.connect()
+    await fake_socket.messages.put("not-json")
+    await asyncio.sleep(0)
+    status = await adapter.get_feed_status()
+    assert status.last_message_at is not None
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_adapter_connect_is_idempotent(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter()
+    await asyncio.gather(adapter.connect(), adapter.connect())
+    assert adapter.get_feed_status
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_subscribe_error_removes_local_queue(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter()
+
+    async def fail_request(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        raise BrokerAdapterError(
+            normalize_error({"error": {"code": "InvalidSymbol", "message": "invalid"}}).error
+        )
+
+    adapter._request = fail_request  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError):
+        await anext(adapter.subscribe_ticks("BAD_SYMBOL"))
+    assert not adapter._queues
+    await adapter.close()

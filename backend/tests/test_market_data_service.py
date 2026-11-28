@@ -161,8 +161,9 @@ async def test_duplicate_watch_does_not_create_duplicate_task() -> None:
 async def test_watch_task_cancellation_propagates_cleanly() -> None:
     class BlockingAdapter(ContractFixtureAdapter):
         def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            del symbol
+
             async def stream() -> AsyncIterator[Tick]:
-                del symbol
                 await asyncio.Event().wait()
                 if False:
                     yield  # pragma: no cover

@@ -291,7 +291,10 @@ class DerivMarketDataAdapter:
                     queue.put_nowait(
                         self._normalized_adapter_error(
                             "SUBSCRIBER_OVERFLOW",
-                            "Tick consumer fell behind; the stream was stopped to avoid silent data loss.",
+                            (
+                                "Tick consumer fell behind; the stream was stopped "
+                                "to avoid silent data loss."
+                            ),
                             True,
                         )
                     )

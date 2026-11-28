@@ -1,0 +1,1 @@
+"""BinaryTrader backend tests."""

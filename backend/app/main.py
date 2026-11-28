@@ -1,0 +1,86 @@
+"""FastAPI application factory and ASGI entry point."""
+import logging
+import re
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
+
+logger = logging.getLogger("binarytrader.http")
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create an independently configurable FastAPI application."""
+    resolved = settings or get_settings()
+    configure_logging(resolved.log_level)
+    app = FastAPI(
+        title="BinaryTrader API",
+        version="0.1.0",
+        description="Read-only foundation. Broker integration and execution are not enabled.",
+        docs_url="/docs" if resolved.environment != "production" else None,
+        redoc_url=None,
+    )
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
+        supplied = request.headers.get(resolved.request_id_header, "")
+        request_id = supplied if REQUEST_ID_PATTERN.fullmatch(supplied) else str(uuid.uuid4())
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception("unhandled_http_error", extra={"request_id": request_id})
+            response = JSONResponse(
+                status_code=500,
+                content={"error": {"code": "INTERNAL_SERVER_ERROR", "message": "An unexpected error occurred."}},
+            )
+        response.headers[resolved.request_id_header] = request_id
+        logger.info(
+            "http_request",
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status_code": response.status_code,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            },
+        )
+        return response
+
+    if resolved.allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(resolved.allowed_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "HEAD", "OPTIONS"],
+            allow_headers=["Accept", "Content-Type", resolved.request_id_header],
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        del request, exc
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "The request did not match the expected schema.",
+                }
+            },
+        )
+
+    app.include_router(api_router, prefix=resolved.api_prefix)
+    return app
+
+
+app = create_app()

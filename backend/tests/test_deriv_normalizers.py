@@ -72,3 +72,15 @@ def test_provider_error_normalization(code: str, retryable: bool) -> None:
     assert error.error.provider == "deriv"
     assert error.error.code == code
     assert error.error.retryable is retryable
+
+
+def test_instrument_normalizer_handles_string_zero_flags() -> None:
+    instrument = normalize_instrument(
+        {"symbol": "R_100", "is_trading_suspended": "0", "is_trading_available": "1"}
+    )
+    assert instrument.is_active
+
+
+def test_instrument_normalizer_rejects_unknown_boolean_encoding() -> None:
+    with pytest.raises(ValueError):
+        normalize_instrument({"symbol": "R_100", "is_trading_suspended": "unknown"})

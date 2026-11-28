@@ -347,7 +347,13 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
         "passed": instrument_checks,
         "selected_count": len(selected),
     }
-    report["passed"] = all(check_values) and instrument_checks
+    report["passed"] = (
+        "fatal_error" not in report
+        and bool(check_values)
+        and bool(selected)
+        and all(check_values)
+        and instrument_checks
+    )
     return report
 
 

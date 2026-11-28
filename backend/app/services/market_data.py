@@ -1,0 +1,112 @@
+"""Application-level market-data orchestration and bounded reconnect loops."""
+import asyncio
+import logging
+from collections.abc import Sequence
+
+from app.brokers.base.protocols import MarketDataAdapter
+from app.domain.errors import BrokerAdapterError
+from app.domain.models import FeedStatus, Instrument
+from app.services.feed_monitor import FeedMonitor
+
+logger = logging.getLogger(__name__)
+
+
+class MarketDataService:
+    """Own one read-only adapter and expose normalized discovery/feed operations."""
+
+    def __init__(
+        self,
+        adapter: MarketDataAdapter,
+        stale_after_seconds: float = 3.0,
+        reconnect_initial_seconds: float = 1.0,
+        reconnect_max_seconds: float = 30.0,
+    ) -> None:
+        if reconnect_initial_seconds <= 0 or reconnect_max_seconds < reconnect_initial_seconds:
+            raise ValueError("Reconnect backoff bounds are invalid.")
+        self.adapter = adapter
+        self.monitor = FeedMonitor(adapter.metadata.provider, stale_after_seconds)
+        self.reconnect_initial = reconnect_initial_seconds
+        self.reconnect_max = reconnect_max_seconds
+        self._instruments: tuple[Instrument, ...] = ()
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._stopping = False
+
+    async def start(self) -> None:
+        """Connect and discover instruments; does not subscribe unless configured."""
+        self.monitor.mark_connecting()
+        try:
+            await self.adapter.connect()
+            self.monitor.mark_connected()
+            self._instruments = tuple(await self.adapter.list_active_instruments())
+        except Exception:
+            self.monitor.mark_degraded()
+            raise
+
+    async def close(self) -> None:
+        self._stopping = True
+        tasks = tuple(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()
+        await self.adapter.close()
+
+    async def list_instruments(self, refresh: bool = False) -> Sequence[Instrument]:
+        if refresh or not self._instruments:
+            self._instruments = tuple(await self.adapter.list_active_instruments())
+        return self._instruments
+
+    async def get_feed_status(self) -> FeedStatus:
+        adapter_status = await self.adapter.get_feed_status()
+        monitor_status = self.monitor.snapshot()
+        state = (
+            monitor_status.state
+            if monitor_status.state.value in {"reconnecting", "degraded"}
+            else adapter_status.state
+        )
+        return monitor_status.model_copy(
+            update={
+                "state": state,
+                "connected_at": adapter_status.connected_at or monitor_status.connected_at,
+                "last_message_at": adapter_status.last_message_at or monitor_status.last_message_at,
+                "reconnect_count": max(
+                    adapter_status.reconnect_count, monitor_status.reconnect_count
+                ),
+                "active_subscriptions": adapter_status.active_subscriptions,
+            }
+        )
+
+    def watch(self, symbol: str) -> None:
+        if symbol in self._tasks and not self._tasks[symbol].done():
+            return
+        self._stopping = False
+        self._tasks[symbol] = asyncio.create_task(
+            self._watch_loop(symbol), name=f"market-feed-{symbol}"
+        )
+
+    async def _watch_loop(self, symbol: str) -> None:
+        delay = self.reconnect_initial
+        while not self._stopping:
+            try:
+                await self.adapter.connect()
+                self.monitor.mark_subscribed(len(self._tasks))
+                async for tick in self.adapter.subscribe_ticks(symbol):
+                    if self.monitor.record_tick(tick):
+                        delay = self.reconnect_initial
+                if self._stopping:
+                    return
+                raise RuntimeError("Tick stream ended unexpectedly.")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if self._stopping:
+                    return
+                self.monitor.mark_reconnecting()
+                logger.warning(
+                    "market_feed_reconnecting",
+                    extra={"symbol": symbol, "error_type": type(exc).__name__},
+                )
+                await self.adapter.close()
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, self.reconnect_max)

@@ -38,15 +38,17 @@ The API exposes:
 
 - `GET /api/v1/health/live` — process liveness.
 - `GET /api/v1/health/ready` — readiness while no external service is required.
-- `GET /api/v1/market/instruments` — provider-discovered active instruments (requires `BT_MARKET_DATA_ENABLED=true`).\n- `GET /api/v1/market/feed-status` — normalized connection and feed-freshness status.\n- `/docs` — OpenAPI docs in non-production environments.
+- `GET /api/v1/market/instruments` — provider-discovered active instruments (requires `BT_MARKET_DATA_ENABLED=true`).
+- `GET /api/v1/market/feed-status` — normalized connection and feed-freshness status.
+- `/docs` — OpenAPI docs in non-production environments.
 
-Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/` directory. Set `BT_MARKET_DATA_ENABLED=true` to enable the public Deriv data adapter. Set `BT_MARKET_WATCH_SYMBOLS` to a JSON array of symbols to monitor. The backend settings use the `BT_` prefix. No account token is required for public market data; do not add trading credentials.
+Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/` directory. Set `BT_MARKET_DATA_ENABLED=true` to enable the public Deriv data adapter. Set `BT_MARKET_WATCH_SYMBOLS` to a JSON array of provider-discovered symbols to monitor. The backend settings use the `BT_` prefix. No account token is required for public market data; do not add trading credentials. CI uses mocked provider responses; a live Deriv handshake, observed tick cadence and production deployment have not yet been verified.
 
 ## Technology direction
 
 - Frontend: Next.js + TypeScript (not yet implemented)
 - Backend: Python + FastAPI
-- Streaming: asynchronous Python WebSocket worker (not yet implemented)
+- Streaming: asynchronous public WebSocket client in the API process; a standalone persistent worker is not yet implemented
 - Persistence: PostgreSQL when durable state is introduced
 - Cache/coordination: Redis only where justified
 - Tests: pytest, provider-neutral adapter contract tests

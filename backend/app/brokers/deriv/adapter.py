@@ -52,6 +52,7 @@ class DerivMarketDataAdapter:
         self._last_valid_tick_at: datetime | None = None
         self._reconnect_count = 0
         self._closed = False
+        self._connect_lock = asyncio.Lock()
 
     @property
     def metadata(self) -> BrokerMetadata:
@@ -63,22 +64,29 @@ class DerivMarketDataAdapter:
 
     async def connect(self) -> None:
         """Open the unauthenticated public market-data endpoint."""
-        if self._socket is not None and not self._socket.closed:
-            return
-        self._closed = False
-        try:
-            self._socket = await connect(
-                self._websocket_url,
-                open_timeout=self._request_timeout,
-                close_timeout=5,
-                ping_interval=20,
-                ping_timeout=20,
-                max_size=2**20,
+        async with self._connect_lock:
+            if (
+                self._socket is not None
+                and self._reader_task is not None
+                and not self._reader_task.done()
+            ):
+                return
+            self._closed = False
+            try:
+                self._socket = await connect(
+                    self._websocket_url,
+                    open_timeout=self._request_timeout,
+                    close_timeout=5,
+                    ping_interval=20,
+                    ping_timeout=20,
+                    max_size=2**20,
+                )
+            except (OSError, TimeoutError, WebSocketException) as exc:
+                raise self._connection_error(exc) from exc
+            self._connected_at = datetime.now(UTC)
+            self._reader_task = asyncio.create_task(
+                self._reader_loop(), name="deriv-ws-reader"
             )
-        except (OSError, TimeoutError, WebSocketException) as exc:
-            raise self._connection_error(exc) from exc
-        self._connected_at = datetime.now(UTC)
-        self._reader_task = asyncio.create_task(self._reader_loop(), name="deriv-ws-reader")
 
     async def close(self) -> None:
         """Close the public socket and wake pending requests/subscribers."""
@@ -103,7 +111,11 @@ class DerivMarketDataAdapter:
         self._finish_queues()
 
     async def get_feed_status(self) -> FeedStatus:
-        connected = self._socket is not None and not self._socket.closed
+        connected = (
+            self._socket is not None
+            and self._reader_task is not None
+            and not self._reader_task.done()
+        )
         return FeedStatus(
             provider="deriv",
             state=FeedState.CONNECTED if connected else FeedState.STOPPED,
@@ -212,6 +224,10 @@ class DerivMarketDataAdapter:
                     continue
                 if isinstance(message, dict):
                     self._dispatch_message(cast(dict[str, Any], message))
+            if not self._closed:
+                error = self._connection_error(RuntimeError("provider closed the WebSocket"))
+                self._fail_pending(error)
+                self._fail_queues(error)
         except asyncio.CancelledError:
             raise
         except (ConnectionClosed, OSError, WebSocketException) as exc:

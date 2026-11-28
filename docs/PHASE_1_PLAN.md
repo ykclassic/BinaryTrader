@@ -151,8 +151,8 @@ Acceptance:
 | BT-P1-001 | Complete | Repository conventions, environment template and contributor guidance are in main. |
 | BT-P1-002 | Complete | FastAPI app factory, validated settings, structured logging and health endpoints. |
 | BT-P1-004 | Complete | Provider-neutral models/protocol, reusable adapter fixture tests and normalized broker errors. |
-| BT-P1-005 | Implemented; live validation pending | Deriv public WebSocket adapter supports active symbols, per-symbol contract types, history and tick subscriptions. CI uses mocked WebSocket responses; live handshake/provider observations are not measured. |
-| BT-P1-006 | Implemented; live validation pending | Freshness monitor, source-time ordering checks, bounded reconnect backoff and feed status tests. Real provider cadence/reconnect behavior is not measured. |
+| BT-P1-005 | Implemented; opt-in live runner prepared, execution pending | Deriv public WebSocket adapter supports active symbols, per-symbol contract types, history and tick subscriptions. The opt-in runner and manual GitHub Actions workflow are prepared; no live run evidence has been captured yet. |
+| BT-P1-006 | Implemented; opt-in live runner prepared, execution pending | Freshness monitor, source-time ordering checks, bounded reconnect backoff and feed status tests. The runner measures actual receive cadence, timestamp deltas, controlled reconnect/subscription restoration and stale detection from a real tick. These measurements remain unverified until the workflow is run. |
 | BT-P1-007 | API complete; UI pending | Read-only instruments and feed-status endpoints are implemented. Frontend dashboard and contract-capability UI are not implemented. |
 | BT-P1-008 | Backend checks complete | GitHub Actions passes Ruff, mypy and pytest. Frontend checks do not exist yet. |
 
@@ -165,6 +165,14 @@ Acceptance:
 - Coverage: 90.05% (required threshold: 90%).
 - Ruff lint: passed.
 - Mypy: passed.
+
+### Opt-in live validation runner
+
+- Runner: `backend/scripts/validate_deriv_public_feed.py`
+- Workflow: `.github/workflows/deriv-public-validation.yml` (manual `workflow_dispatch` only)
+- Procedure: [Live validation guide](LIVE_VALIDATION.md)
+- The workflow uses public unauthenticated market data only, read-only repository permissions, no secrets, a bounded runtime and a downloadable JSON evidence artifact.
+- Runner unit tests cover percentile/cadence calculations and active-symbol selection. The live provider checks are not executed in normal CI.
 
 ### Explicitly unverified
 
@@ -241,7 +249,7 @@ Phase 1 is complete only when:
 - Date/time UTC:
 - Backend CI:
 - Frontend CI:
-- Deriv public connection: Not measured — mocked WebSocket tests only.
+- Deriv public connection: Not measured until the opt-in GitHub Actions workflow has been run; mocked WebSocket tests are separate.
 - Active-symbol count: Not measured — fixture data only.
 - Contract-capability samples: Mocked per-symbol contract fixture; live provider sample not measured.
 - Historical tick test: Mocked response test passed; live provider retrieval not measured.

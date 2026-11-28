@@ -1,0 +1,82 @@
+name: Deriv Public Market-Data Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_seconds:
+        description: Live tick observation window (15–300 seconds)
+        required: true
+        default: "45"
+        type: string
+      symbol_limit:
+        description: Number of provider-discovered active symbols (1–10)
+        required: true
+        default: "3"
+        type: string
+      symbols:
+        description: Optional comma-separated active Deriv symbols; leave empty for discovery sample
+        required: false
+        default: ""
+        type: string
+      stale_after_seconds:
+        description: Feed freshness threshold (0.5–60 seconds)
+        required: true
+        default: "3"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deriv-public-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-public-market-data:
+    name: Validate public Deriv market data (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+      - name: Install locked backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps -e .
+      - name: Run opt-in public-data validation
+        env:
+          INPUT_DURATION: ${{ inputs.duration_seconds }}
+          INPUT_SYMBOL_LIMIT: ${{ inputs.symbol_limit }}
+          INPUT_SYMBOLS: ${{ inputs.symbols }}
+          INPUT_STALE_AFTER: ${{ inputs.stale_after_seconds }}
+        run: |
+          args=(
+            --duration-seconds "$INPUT_DURATION"
+            --symbol-limit "$INPUT_SYMBOL_LIMIT"
+            --stale-after-seconds "$INPUT_STALE_AFTER"
+            --output "artifacts/deriv-live-validation-${GITHUB_RUN_ID}.json"
+          )
+          if [[ -n "$INPUT_SYMBOLS" ]]; then
+            args+=(--symbols "$INPUT_SYMBOLS")
+          fi
+          python scripts/validate_deriv_public_feed.py "${args[@]}"
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deriv-live-validation-${{ github.run_id }}
+          path: backend/artifacts/deriv-live-validation-${{ github.run_id }}.json
+          if-no-files-found: warn
+          retention-days: 14

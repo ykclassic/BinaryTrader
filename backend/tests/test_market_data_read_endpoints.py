@@ -206,3 +206,56 @@ def test_sse_normalizes_instrument_discovery_failure_before_streaming() -> None:
     assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
     assert "private discovery details" not in response.text
 
+def test_sse_connection_limit_rejects_excess_concurrent_streams_and_releases_slot() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.api.market_data import SSEConnectionLimiter
+
+    entered_stream = Event()
+    release_stream = Event()
+
+    class BlockingAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                entered_stream.set()
+                # Event-based synchronization makes the overlap deterministic.
+                while not release_stream.wait(timeout=0.01):
+                    pass
+                async for tick in super(BlockingAdapter, self).subscribe_ticks(symbol):
+                    yield tick
+
+            return stream()
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BlockingAdapter())
+    app.state.sse_connection_limiter = SSEConnectionLimiter(limit=1)
+    client = TestClient(app)
+    stream_url = "/api/v1/market/instruments/TEST_SYMBOL/stream"
+
+    def hold_first_stream() -> tuple[int, str]:
+        with client.stream("GET", stream_url) as response:
+            body = "".join(response.iter_text())
+            return response.status_code, body
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(hold_first_stream)
+        assert entered_stream.wait(timeout=2), "first SSE stream did not start"
+
+        rejected = client.get(stream_url)
+        assert rejected.status_code == 429
+        assert rejected.json()["detail"]["code"] == "SSE_CONNECTION_LIMIT_REACHED"
+        assert rejected.headers["retry-after"] == "5"
+        assert app.state.sse_connection_limiter.active == 1
+
+        release_stream.set()
+        first_status, first_body = first.result(timeout=2)
+
+    assert first_status == 200
+    assert "event: tick" in first_body
+    assert app.state.sse_connection_limiter.active == 0
+
+    # A released slot is reusable; this also catches leaked permits on completion.
+    retry = client.get(stream_url)
+    assert retry.status_code == 200
+    assert app.state.sse_connection_limiter.active == 0

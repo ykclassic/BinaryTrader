@@ -87,8 +87,17 @@ def test_sse_does_not_emit_ticks_with_regressive_provider_timestamps() -> None:
 
 def test_sse_valid_tick_recovers_monitor_state_after_degradation() -> None:
     app = create_app(Settings(environment="test"))
-    service = MarketDataService(ContractFixtureAdapter())
-    service.monitor.mark_degraded()
+
+    class DegradingAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                app.state.market_data_service.monitor.mark_degraded()
+                async for tick in super(DegradingAdapter, self).subscribe_ticks(symbol):
+                    yield tick
+
+            return stream()
+
+    service = MarketDataService(DegradingAdapter())
     app.state.market_data_service = service
 
     response = TestClient(app).get("/api/v1/market/instruments/TEST_SYMBOL/stream")

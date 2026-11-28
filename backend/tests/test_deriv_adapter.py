@@ -239,7 +239,9 @@ async def test_request_timeout_is_normalized(fake_socket: FakeWebSocket) -> None
 
 
 @pytest.mark.asyncio
-async def test_reader_ignores_invalid_json_and_updates_last_message(fake_socket: FakeWebSocket) -> None:
+async def test_reader_ignores_invalid_json_and_updates_last_message(
+    fake_socket: FakeWebSocket,
+) -> None:
     import asyncio
 
     adapter = DerivMarketDataAdapter()

@@ -178,8 +178,12 @@ class DerivMarketDataAdapter:
         """Subscribe to a symbol; consumer cancellation removes its local queue."""
         queue: asyncio.Queue[Tick | Exception | None] = asyncio.Queue(maxsize=1000)
         self._queues[symbol].add(queue)
+        subscription_id: str | None = None
         try:
-            await self._request({"ticks": symbol, "subscribe": 1})
+            response = await self._request({"ticks": symbol, "subscribe": 1})
+            subscription = response.get("subscription")
+            if isinstance(subscription, dict) and subscription.get("id") is not None:
+                subscription_id = str(subscription["id"])
             while True:
                 item = await queue.get()
                 if item is None:
@@ -191,6 +195,16 @@ class DerivMarketDataAdapter:
             self._queues[symbol].discard(queue)
             if not self._queues[symbol]:
                 self._queues.pop(symbol, None)
+            if (
+                subscription_id is not None
+                and self._socket is not None
+                and self._reader_task is not None
+                and not self._reader_task.done()
+            ):
+                try:
+                    await self._request({"forget": subscription_id})
+                except BrokerAdapterError:
+                    logger.warning("deriv_subscription_cleanup_failed")
 
     async def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
         await self.connect()
@@ -235,6 +249,16 @@ class DerivMarketDataAdapter:
             raise
         except (ConnectionClosed, OSError, WebSocketException) as exc:
             error = self._connection_error(exc)
+            self._fail_pending(error)
+            self._fail_queues(error)
+        except Exception as exc:
+            logger.error(
+                "deriv_reader_failed",
+                extra={"error_type": type(exc).__name__},
+            )
+            error = self._normalized_adapter_error(
+                "READER_FAILURE", "The provider message reader stopped unexpectedly.", True
+            )
             self._fail_pending(error)
             self._fail_queues(error)
         finally:

@@ -172,6 +172,7 @@ def test_instrument_discovery_failure_blocks_symbol_specific_endpoints() -> None
     assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
     assert "provider discovery details" not in response.text
 
+
 def test_history_normalizes_instrument_discovery_failure() -> None:
     class BrokenDiscoveryAdapter(ContractFixtureAdapter):
         async def list_active_instruments(self):
@@ -204,4 +205,4 @@ def test_sse_normalizes_instrument_discovery_failure_before_streaming() -> None:
     assert response.status_code == 502
     assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
     assert "private discovery details" not in response.text
-\n
+

@@ -1,0 +1,1 @@
+"""BinaryTrader backend application package."""

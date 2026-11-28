@@ -155,3 +155,26 @@ async def test_duplicate_watch_does_not_create_duplicate_task() -> None:
     service.watch("TEST_SYMBOL")
     assert service._tasks["TEST_SYMBOL"] is first_task
     await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_task_cancellation_propagates_cleanly() -> None:
+    class BlockingAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                del symbol
+                await asyncio.Event().wait()
+                if False:
+                    yield  # pragma: no cover
+
+            return stream()
+
+    service = MarketDataService(BlockingAdapter())
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    task = service._tasks["TEST_SYMBOL"]
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await service.close()

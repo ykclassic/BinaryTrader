@@ -17,7 +17,6 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 pytest
 ruff check app tests
-ruff format --check app tests
 mypy app
 ```
 

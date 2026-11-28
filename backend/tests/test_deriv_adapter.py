@@ -8,6 +8,7 @@ import pytest
 
 from app.brokers.deriv import adapter as adapter_module
 from app.brokers.deriv.adapter import DerivMarketDataAdapter
+from app.brokers.deriv.normalizers import normalize_error
 from app.domain.errors import BrokerAdapterError
 
 
@@ -254,7 +255,7 @@ async def test_reader_ignores_invalid_json_and_updates_last_message(fake_socket:
 async def test_adapter_connect_is_idempotent(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
     await asyncio.gather(adapter.connect(), adapter.connect())
-    assert adapter.get_feed_status
+    assert (await adapter.get_feed_status()).state.value == "connected"
     await adapter.close()
 
 

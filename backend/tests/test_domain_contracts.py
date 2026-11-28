@@ -11,7 +11,10 @@ from app.domain.models import ContractCapability, FeedState, Instrument, Tick
 
 def test_instrument_is_provider_neutral_and_immutable() -> None:
     instrument = Instrument(
-        provider="sample-provider", symbol="SYNTH_X", display_name="Synthetic Index X", is_active=True
+        provider="sample-provider",
+        symbol="SYNTH_X",
+        display_name="Synthetic Index X",
+        is_active=True,
     )
     assert instrument.symbol == "SYNTH_X"
     with pytest.raises(ValidationError):

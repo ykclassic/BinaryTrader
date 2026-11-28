@@ -1,11 +1,12 @@
 """Tests for read-only per-instrument market endpoints and SSE proxy."""
 from collections.abc import AsyncIterator, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from app.domain.models import ContractCapability, Tick
+from app.domain.models import ContractCapability, FeedState, Tick
 from app.main import create_app
 from app.services.market_data import MarketDataService
 from tests.fixtures.adapter_contract import ContractFixtureAdapter
@@ -45,6 +46,56 @@ def test_sse_stream_proxies_normalized_tick_and_is_read_only() -> None:
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "event: tick" in response.text
     assert '"symbol":"TEST_SYMBOL"' in response.text
+
+
+def test_sse_does_not_emit_ticks_with_regressive_provider_timestamps() -> None:
+    class RegressiveAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                base = datetime(2026, 1, 1, tzinfo=UTC)
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("2.00"),
+                    provider_timestamp=base + timedelta(seconds=2),
+                    received_at=base + timedelta(seconds=2),
+                )
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.00"),
+                    provider_timestamp=base + timedelta(seconds=1),
+                    received_at=base + timedelta(seconds=3),
+                )
+
+            return stream()
+
+    app = create_app(Settings(environment="test"))
+    service = MarketDataService(RegressiveAdapter())
+    app.state.market_data_service = service
+
+    response = TestClient(app).get("/api/v1/market/instruments/TEST_SYMBOL/stream")
+
+    assert response.status_code == 200
+    assert response.text.count("event: tick") == 1
+    assert '"quote":"2.00"' in response.text
+    assert '"quote":"1.00"' not in response.text
+    assert service.monitor.last_provider_timestamp["TEST_SYMBOL"] == datetime(
+        2026, 1, 1, 0, 0, 2, tzinfo=UTC
+    )
+
+
+def test_sse_valid_tick_recovers_monitor_state_after_degradation() -> None:
+    app = create_app(Settings(environment="test"))
+    service = MarketDataService(ContractFixtureAdapter())
+    service.monitor.mark_degraded()
+    app.state.market_data_service = service
+
+    response = TestClient(app).get("/api/v1/market/instruments/TEST_SYMBOL/stream")
+
+    assert response.status_code == 200
+    assert "event: tick" in response.text
+    assert service.monitor.snapshot().state == FeedState.SUBSCRIBED
 
 
 def test_capability_provider_failure_is_normalized() -> None:
@@ -97,13 +148,10 @@ def test_sse_provider_failure_is_sanitized() -> None:
     assert "LIVE_FEED_UNAVAILABLE" in response.text
     assert "private provider payload" not in response.text
 
+
 def test_instrument_discovery_failure_blocks_symbol_specific_endpoints() -> None:
-    from collections.abc import Sequence
-
-    from app.domain.models import Instrument
-
     class BrokenDiscoveryAdapter(ContractFixtureAdapter):
-        async def list_active_instruments(self) -> Sequence[Instrument]:
+        async def list_active_instruments(self):
             raise OSError("provider discovery details")
 
     app = create_app(Settings(environment="test"))

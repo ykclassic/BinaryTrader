@@ -1,4 +1,6 @@
 """Read-only market discovery and feed observability endpoints."""
+from typing import cast
+
 from fastapi import APIRouter, HTTPException, Request, status
 
 from app.domain.models import FeedStatus, Instrument
@@ -8,7 +10,7 @@ router = APIRouter(prefix="/market", tags=["market-data"])
 
 
 def _service(request: Request) -> MarketDataService:
-    service = getattr(request.app.state, "market_data_service", None)
+    service = cast(\n        MarketDataService | None, getattr(request.app.state, "market_data_service", None)\n    )
     if service is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

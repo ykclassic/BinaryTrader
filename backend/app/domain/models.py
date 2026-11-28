@@ -15,6 +15,17 @@ class DomainModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class BrokerEnvironment(StrEnum):
+    SANDBOX = "sandbox"
+    PRODUCTION = "production"
+
+
+class BrokerMetadata(DomainModel):
+    provider: NonEmptyString
+    api_version: NonEmptyString | None = None
+    supported_environments: tuple[BrokerEnvironment, ...] = Field(min_length=1)
+
+
 class FeedState(StrEnum):
     STOPPED = "stopped"
     CONNECTING = "connecting"

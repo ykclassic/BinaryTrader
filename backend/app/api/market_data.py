@@ -12,7 +12,10 @@ router = APIRouter(prefix="/market", tags=["market-data"])
 
 
 def _service(request: Request) -> MarketDataService:
-    service = cast(MarketDataService | None, getattr(request.app.state, "market_data_service", None))
+    service = cast(
+        MarketDataService | None,
+        getattr(request.app.state, "market_data_service", None),
+    )
     if service is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={
             "code": "MARKET_DATA_DISABLED",
@@ -48,7 +51,10 @@ async def contract_capabilities(request: Request, symbol: str) -> list[ContractC
     try:
         return list(await service.adapter.get_contract_capabilities(symbol))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail={"code": "CAPABILITY_DISCOVERY_UNAVAILABLE"}) from exc
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "CAPABILITY_DISCOVERY_UNAVAILABLE"},
+        ) from exc
 
 
 @router.get("/instruments/{symbol}/history", response_model=list[Tick])
@@ -62,7 +68,10 @@ async def historical_ticks(
     try:
         return list(await service.adapter.get_historical_ticks(symbol, count=count))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail={"code": "HISTORICAL_DATA_UNAVAILABLE"}) from exc
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "HISTORICAL_DATA_UNAVAILABLE"},
+        ) from exc
 
 
 @router.get("/instruments/{symbol}/stream")

@@ -308,6 +308,9 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
         report["checks"]["stale_feed_detection"] = bool(
             stale_result["actual_tick_accepted"] and stale_result["observed_stale"]
         )
+    except Exception as exc:
+        report["fatal_error"] = error_record(exc)
+        report["passed"] = False
     finally:
         await adapter.close()
 

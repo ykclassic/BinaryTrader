@@ -1,0 +1,181 @@
+"""Market-data service lifecycle, freshness and reconnect behavior tests."""
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from app.domain.errors import BrokerAdapterError
+from app.domain.models import BrokerError, Instrument, Tick
+from app.services.market_data import MarketDataService
+from tests.fixtures.adapter_contract import ContractFixtureAdapter
+
+
+class FailingDiscoveryAdapter(ContractFixtureAdapter):
+    async def list_active_instruments(self) -> Sequence[Instrument]:
+        raise RuntimeError("fixture discovery failure")
+
+
+class ReconnectingAdapter(ContractFixtureAdapter):
+    def __init__(self) -> None:
+        self.closed = asyncio.Event()
+        self.subscriptions = 0
+
+    async def close(self) -> None:
+        self.closed.set()
+
+    def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+        async def stream() -> AsyncIterator[Tick]:
+            self.subscriptions += 1
+            yield Tick(
+                provider="fixture",
+                symbol=symbol,
+                quote=Decimal("1.25"),
+                provider_timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                received_at=datetime.now(UTC),
+            )
+            raise BrokerAdapterError(
+                BrokerError(
+                    provider="fixture",
+                    code="STREAM_DROPPED",
+                    message="fixture stream ended",
+                    retryable=True,
+                )
+            )
+
+        return stream()
+
+
+def test_service_rejects_invalid_reconnect_bounds() -> None:
+    with pytest.raises(ValueError):
+        MarketDataService(
+            ContractFixtureAdapter(),
+            reconnect_initial_seconds=2,
+            reconnect_max_seconds=1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_service_start_discovers_and_caches_instruments() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    await service.start()
+    instruments = await service.list_instruments()
+    assert instruments[0].symbol == "TEST_SYMBOL"
+    status = await service.get_feed_status()
+    assert status.state.value == "connected"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_service_refreshes_instruments_on_request() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    await service.start()
+    instruments = await service.list_instruments(refresh=True)
+    assert instruments[0].provider == "fixture"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_service_marks_provider_discovery_failure_degraded() -> None:
+    service = MarketDataService(FailingDiscoveryAdapter())
+    with pytest.raises(RuntimeError):
+        await service.start()
+    assert (await service.get_feed_status()).state.value == "degraded"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_loop_reconnects_after_stream_failure() -> None:
+    adapter = ReconnectingAdapter()
+    service = MarketDataService(
+        adapter,
+        reconnect_initial_seconds=0.01,
+        reconnect_max_seconds=0.02,
+    )
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(adapter.closed.wait(), timeout=1)
+    assert adapter.subscriptions == 1
+    assert service.monitor.reconnect_count >= 1
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_rejects_symbols_not_discovered_as_active() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    await service.start()
+    with pytest.raises(ValueError):
+        service.watch("UNKNOWN_SYMBOL")
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_non_retryable_stream_error_stops_reconnect_loop() -> None:
+    class InvalidSymbolAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            del symbol
+
+            async def stream() -> AsyncIterator[Tick]:
+                raise BrokerAdapterError(
+                    BrokerError(
+                        provider="fixture",
+                        code="InvalidSymbol",
+                        message="unknown symbol",
+                        retryable=False,
+                    )
+                )
+                yield  # pragma: no cover
+
+            return stream()
+
+    service = MarketDataService(InvalidSymbolAdapter())
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
+    assert service.monitor.state.value == "degraded"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_requires_discovery_before_subscription() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    with pytest.raises(RuntimeError):
+        service.watch("TEST_SYMBOL")
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_watch_does_not_create_duplicate_task() -> None:
+    adapter = ReconnectingAdapter()
+    service = MarketDataService(adapter, reconnect_initial_seconds=0.01)
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    first_task = service._tasks["TEST_SYMBOL"]
+    service.watch("TEST_SYMBOL")
+    assert service._tasks["TEST_SYMBOL"] is first_task
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_task_cancellation_propagates_cleanly() -> None:
+    class BlockingAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            del symbol
+
+            async def stream() -> AsyncIterator[Tick]:
+                await asyncio.Event().wait()
+                if False:
+                    yield  # pragma: no cover
+
+            return stream()
+
+    service = MarketDataService(BlockingAdapter())
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    task = service._tasks["TEST_SYMBOL"]
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await service.close()

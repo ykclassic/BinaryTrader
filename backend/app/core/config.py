@@ -5,12 +5,18 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_DERIV_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public"
+
 
 class Settings(BaseSettings):
     """Runtime configuration loaded from environment variables."""
 
     model_config = SettingsConfigDict(
-        env_prefix="BT_", env_file=".env", env_file_encoding="utf-8", extra="ignore", frozen=True
+        env_prefix="BT_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        frozen=True,
     )
 
     environment: Literal["development", "test", "staging", "production"] = "development"
@@ -22,6 +28,12 @@ class Settings(BaseSettings):
     request_id_header: str = Field(
         default="X-Request-ID", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$"
     )
+    market_data_enabled: bool = False
+    deriv_public_ws_url: str = Field(default=DEFAULT_DERIV_WS_URL, min_length=1)
+    market_stale_after_seconds: float = Field(default=3.0, gt=0, le=300)
+    market_reconnect_initial_seconds: float = Field(default=1.0, gt=0, le=60)
+    market_reconnect_max_seconds: float = Field(default=30.0, gt=0, le=300)
+    market_watch_symbols: tuple[str, ...] = ()
 
 
 @lru_cache(maxsize=1)

@@ -37,9 +37,10 @@ class FakeWebSocket:
                 "msg_type": "active_symbols",
                 "active_symbols": [
                     {
-                        "symbol": "1HZ100V",
-                        "display_name": "Volatility 100 Index",
-                        "market_display_name": "Derived",
+                        "underlying_symbol": "1HZ100V",
+                        "underlying_symbol_name": "Volatility 100 Index",
+                        "market": "synthetic_index",
+                        "is_trading_suspended": 0,
                     }
                 ],
             }
@@ -91,6 +92,36 @@ async def test_deriv_adapter_discovers_active_instruments(fake_socket: FakeWebSo
     assert instruments[0].provider == "deriv"
     assert instruments[0].symbol == "1HZ100V"
     assert fake_socket.sent[0]["active_symbols"] == "full"
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_deriv_adapter_rejects_empty_active_symbol_list(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter()
+
+    async def empty_symbols(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        return {"active_symbols": []}
+
+    adapter._request = empty_symbols  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError, match="empty"):
+        await adapter.list_active_instruments()
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_deriv_adapter_rejects_malformed_active_symbol_record(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter()
+
+    async def malformed_symbols(payload: dict[str, Any]) -> dict[str, Any]:
+        del payload
+        return {"active_symbols": [{"underlying_symbol": ""}]}
+
+    adapter._request = malformed_symbols  # type: ignore[method-assign]
+    with pytest.raises(BrokerAdapterError, match="record at index 0"):
+        await adapter.list_active_instruments()
     await adapter.close()
 
 

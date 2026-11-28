@@ -14,18 +14,45 @@ from app.brokers.deriv.normalizers import (
 from app.domain.errors import BrokerAdapterError
 
 
-def test_active_symbol_normalization_maps_provider_fields() -> None:
-    instrument = normalize_instrument(
-        {
-            "symbol": "1HZ100V",
-            "display_name": "Volatility 100 Index",
-            "market_display_name": "Derived",
-            "is_trading_suspended": 0,
-        }
-    )
+@pytest.mark.parametrize(
+    ("payload", "expected_name"),
+    [
+        (
+            {
+                "underlying_symbol": "1HZ100V",
+                "underlying_symbol_name": "Volatility 100 Index",
+                "market": "synthetic_index",
+                "is_trading_suspended": 0,
+            },
+            "Volatility 100 Index",
+        ),
+        (
+            {
+                "symbol": "1HZ100V",
+                "display_name": "Volatility 100 Index",
+                "market_display_name": "Derived",
+                "is_trading_suspended": 0,
+            },
+            "Volatility 100 Index",
+        ),
+    ],
+)
+def test_active_symbol_normalization_supports_current_and_legacy_schemas(
+    payload: dict[str, object], expected_name: str
+) -> None:
+    instrument = normalize_instrument(payload)
     assert instrument.provider == "deriv"
     assert instrument.symbol == "1HZ100V"
+    assert instrument.display_name == expected_name
     assert instrument.is_active
+
+
+@pytest.mark.parametrize("payload", [{}, {"underlying_symbol": ""}, {"symbol": None}])
+def test_active_symbol_normalization_rejects_missing_symbol(
+    payload: dict[str, object],
+) -> None:
+    with pytest.raises(ValueError, match="underlying_symbol"):
+        normalize_instrument(payload)
 
 
 def test_contract_normalization_does_not_infer_expiry() -> None:

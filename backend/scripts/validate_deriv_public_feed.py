@@ -107,6 +107,21 @@ async def collect_ticks(
             collected.append(tick)
 
 
+def instrument_validation_passed(
+    selected_count: int, records: list[dict[str, Any]]
+) -> bool:
+    """Require a non-empty selection and successful evidence for every selected symbol."""
+    return (
+        selected_count > 0
+        and len(records) == selected_count
+        and all(
+            bool(item.get("contract_capabilities", {}).get("retrieved"))
+            and bool(item.get("historical_ticks", {}).get("retrieved"))
+            for item in records
+        )
+    )
+
+
 def choose_instruments(
     instruments: tuple[Instrument, ...],
     requested_symbols: list[str],
@@ -172,9 +187,20 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
             "authentication_required": False,
         }
 
-        instruments = tuple(await adapter.list_active_instruments())
-        active_instruments = [item for item in instruments if item.is_active]
         report["checks"]["active_symbol_discovery"] = {
+            "passed": False,
+            "provider_returned_count": 0,
+            "active_count": 0,
+            "sample": [],
+            "error": None,
+        }
+        try:
+            instruments = tuple(await adapter.list_active_instruments())
+        except Exception as exc:
+            report["checks"]["active_symbol_discovery"]["error"] = error_record(exc)
+            raise
+        active_instruments = [item for item in instruments if item.is_active]
+        report["checks"]["active_symbol_discovery"].update({
             "passed": bool(active_instruments),
             "provider_returned_count": len(instruments),
             "active_count": len(active_instruments),
@@ -182,7 +208,7 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
                 {"symbol": item.symbol, "display_name": item.display_name, "market": item.market}
                 for item in active_instruments[: min(10, len(active_instruments))]
             ],
-        }
+        })
         if not active_instruments:
             raise RuntimeError("Deriv returned no active instruments.")
 
@@ -343,10 +369,8 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
         for value in report["checks"].values()
     ]
     # Contract/history retrieval is mandatory for every selected instrument.
-    instrument_checks = all(
-        bool(item["contract_capabilities"]["retrieved"])
-        and bool(item["historical_ticks"]["retrieved"])
-        for item in report["instruments"]
+    instrument_checks = instrument_validation_passed(
+        len(selected), report["instruments"]
     )
     report["checks"]["selected_instrument_capabilities_and_history"] = {
         "passed": instrument_checks,

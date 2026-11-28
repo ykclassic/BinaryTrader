@@ -136,8 +136,24 @@ class DerivMarketDataAdapter:
         response = await self._request({"active_symbols": "full"})
         records = response.get("active_symbols")
         if not isinstance(records, list):
-            raise self._protocol_error("Active-symbol response was malformed.")
-        return tuple(normalize_instrument(cast(dict[str, Any], row)) for row in records)
+            raise self._protocol_error("Active-symbol response was malformed: expected a list.")
+        if not records:
+            raise self._protocol_error(
+                "Active-symbol response was empty; Deriv returned no instruments."
+            )
+        instruments: list[Instrument] = []
+        for index, row in enumerate(records):
+            if not isinstance(row, dict):
+                raise self._protocol_error(
+                    f"Active-symbol record at index {index} was malformed: expected an object."
+                )
+            try:
+                instruments.append(normalize_instrument(cast(dict[str, Any], row)))
+            except (TypeError, ValueError) as exc:
+                raise self._protocol_error(
+                    f"Active-symbol record at index {index} was malformed: {exc}"
+                ) from exc
+        return tuple(instruments)
 
     async def get_contract_capabilities(
         self, symbol: str

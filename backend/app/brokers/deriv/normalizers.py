@@ -60,8 +60,12 @@ def _provider_bool(value: Any, default: bool) -> bool:
 
 def normalize_instrument(raw: dict[str, Any]) -> Instrument:
     """Normalize one active-symbol record."""
-    symbol = _required_text(raw.get("symbol"), "symbol")
-    display_name = raw.get("display_name") or raw.get("underlying_symbol_name") or symbol
+    # Current Deriv schema uses underlying_symbol; retain legacy aliases.
+    symbol = _required_text(
+        raw.get("underlying_symbol") or raw.get("symbol"),
+        "underlying_symbol (or legacy symbol)",
+    )
+    display_name = raw.get("underlying_symbol_name") or raw.get("display_name") or symbol
     market = raw.get("market_display_name") or raw.get("market")
     quote_currency = raw.get("currency")
     suspended = raw.get("is_trading_suspended", False)

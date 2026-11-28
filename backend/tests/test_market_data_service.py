@@ -93,8 +93,44 @@ async def test_watch_loop_reconnects_after_stream_failure() -> None:
         reconnect_initial_seconds=0.01,
         reconnect_max_seconds=0.02,
     )
+    await service.start()
     service.watch("TEST_SYMBOL")
     await asyncio.wait_for(adapter.closed.wait(), timeout=1)
     assert adapter.subscriptions == 1
     assert service.monitor.reconnect_count >= 1
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_rejects_symbols_not_discovered_as_active() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    await service.start()
+    with pytest.raises(ValueError):
+        service.watch("UNKNOWN_SYMBOL")
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_non_retryable_stream_error_stops_reconnect_loop() -> None:
+    class InvalidSymbolAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                del symbol
+                raise BrokerAdapterError(
+                    BrokerError(
+                        provider="fixture",
+                        code="InvalidSymbol",
+                        message="unknown symbol",
+                        retryable=False,
+                    )
+                )
+                yield  # pragma: no cover
+
+            return stream()
+
+    service = MarketDataService(InvalidSymbolAdapter())
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
+    assert service.monitor.state.value == "degraded"
     await service.close()

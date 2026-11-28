@@ -1,0 +1,100 @@
+"""Market-data service lifecycle, freshness and reconnect behavior tests."""
+import asyncio
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from app.domain.errors import BrokerAdapterError
+from app.domain.models import BrokerError, Instrument, Tick
+from app.services.market_data import MarketDataService
+from tests.fixtures.adapter_contract import ContractFixtureAdapter
+
+
+class FailingDiscoveryAdapter(ContractFixtureAdapter):
+    async def list_active_instruments(self) -> Sequence[Instrument]:
+        raise RuntimeError("fixture discovery failure")
+
+
+class ReconnectingAdapter(ContractFixtureAdapter):
+    def __init__(self) -> None:
+        self.closed = asyncio.Event()
+        self.subscriptions = 0
+
+    async def close(self) -> None:
+        self.closed.set()
+
+    def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+        async def stream() -> AsyncIterator[Tick]:
+            self.subscriptions += 1
+            yield Tick(
+                provider="fixture",
+                symbol=symbol,
+                quote=Decimal("1.25"),
+                provider_timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                received_at=datetime.now(UTC),
+            )
+            raise BrokerAdapterError(
+                BrokerError(
+                    provider="fixture",
+                    code="STREAM_DROPPED",
+                    message="fixture stream ended",
+                    retryable=True,
+                )
+            )
+
+        return stream()
+
+
+def test_service_rejects_invalid_reconnect_bounds() -> None:
+    with pytest.raises(ValueError):
+        MarketDataService(
+            ContractFixtureAdapter(),
+            reconnect_initial_seconds=2,
+            reconnect_max_seconds=1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_service_start_discovers_and_caches_instruments() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    await service.start()
+    instruments = await service.list_instruments()
+    assert instruments[0].symbol == "TEST_SYMBOL"
+    status = await service.get_feed_status()
+    assert status.state.value == "connected"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_service_refreshes_instruments_on_request() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    await service.start()
+    instruments = await service.list_instruments(refresh=True)
+    assert instruments[0].provider == "fixture"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_service_marks_provider_discovery_failure_degraded() -> None:
+    service = MarketDataService(FailingDiscoveryAdapter())
+    with pytest.raises(RuntimeError):
+        await service.start()
+    assert (await service.get_feed_status()).state.value == "degraded"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_loop_reconnects_after_stream_failure() -> None:
+    adapter = ReconnectingAdapter()
+    service = MarketDataService(
+        adapter,
+        reconnect_initial_seconds=0.01,
+        reconnect_max_seconds=0.02,
+    )
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(adapter.closed.wait(), timeout=1)
+    assert adapter.subscriptions == 1
+    assert service.monitor.reconnect_count >= 1
+    await service.close()

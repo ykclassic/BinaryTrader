@@ -2,7 +2,7 @@
 
 - Phase: 1 of 10
 - Name: Foundation and broker integration
-- Status: Planned
+- Status: In progress — backend read-only market-data milestone merged; live provider validation and frontend remain outstanding
 - Repository: ykclassic/BinaryTrader
 - Broker: Deriv public market-data API
 - Execution: Disabled; no demo or real orders
@@ -144,6 +144,39 @@ Acceptance:
 - CI is deterministic and does not require personal credentials.
 - No live broker account or order operation is used by CI.
 
+## 3A. Current implementation status (2026-11-28)
+
+| Work package | Status | Evidence / remaining work |
+|---|---|---|
+| BT-P1-001 | Complete | Repository conventions, environment template and contributor guidance are in main. |
+| BT-P1-002 | Complete | FastAPI app factory, validated settings, structured logging and health endpoints. |
+| BT-P1-004 | Complete | Provider-neutral models/protocol, reusable adapter fixture tests and normalized broker errors. |
+| BT-P1-005 | Implemented; live validation pending | Deriv public WebSocket adapter supports active symbols, per-symbol contract types, history and tick subscriptions. CI uses mocked WebSocket responses; live handshake/provider observations are not measured. |
+| BT-P1-006 | Implemented; live validation pending | Freshness monitor, source-time ordering checks, bounded reconnect backoff and feed status tests. Real provider cadence/reconnect behavior is not measured. |
+| BT-P1-007 | API complete; UI pending | Read-only instruments and feed-status endpoints are implemented. Frontend dashboard and contract-capability UI are not implemented. |
+| BT-P1-008 | Backend checks complete | GitHub Actions passes Ruff, mypy and pytest. Frontend checks do not exist yet. |
+
+### Merged backend evidence
+
+- Merge commit: `5269d8ee50cdb826236fa1bd2e3688d83147ee6f`
+- Pull request: [#2 — Deriv public market data and feed observability](https://github.com/ykclassic/BinaryTrader/pull/2)
+- GitHub Actions: [main CI run](https://github.com/ykclassic/BinaryTrader/actions/runs/46192372278)
+- Tests: 69 passed.
+- Coverage: 90.05% (required threshold: 90%).
+- Ruff lint: passed.
+- Mypy: passed.
+
+### Explicitly unverified
+
+- A live connection to Deriv's public WebSocket.
+- Live active-symbol count and per-symbol contract response samples.
+- Live historical tick retrieval and streaming cadence.
+- Real-network reconnect behavior and rate-limit response behavior.
+- Median/p95 receive latency.
+- Deployment on a persistent worker host.
+
+These are not inferred from mocked tests. Keep them marked **not measured** until a controlled integration run records provider responses and timestamps.
+
 ## 4. Implementation order
 
 1. BT-P1-001 repository foundation.
@@ -208,7 +241,18 @@ Phase 1 is complete only when:
 - Date/time UTC:
 - Backend CI:
 - Frontend CI:
-- Deriv public connection:
+- Deriv public connection: Not measured — mocked WebSocket tests only.
+- Active-symbol count: Not measured — fixture data only.
+- Contract-capability samples: Mocked per-symbol contract fixture; live provider sample not measured.
+- Historical tick test: Mocked response test passed; live provider retrieval not measured.
+- Live tick test: Mocked subscription response test passed; live stream not measured.
+- Observed tick cadence: Not measured.
+- Median/p95 receive latency: Not measured.
+- Disconnect/reconnect test: Deterministic mocked/service retry tests passed; real provider reconnect not measured.
+- Stale-data test: Deterministic freshness and out-of-order tests passed.
+- API/UI verification: API tested with FastAPI TestClient and a fixture adapter; UI not implemented.
+- Security boundary verification: No account authentication, trade scope or execution endpoints in this milestone.
+- Known limitations: No live Deriv integration evidence, frontend dashboard, or deployment.
 - Active-symbol count:
 - Contract-capability samples:
 - Historical tick test:

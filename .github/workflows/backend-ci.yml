@@ -43,7 +43,7 @@ jobs:
           python -m pip install -r requirements.lock
           python -m pip install --no-deps -e .
       - name: Ruff lint
-        run: ruff check app tests
+        run: ruff check app scripts tests
       - name: Mypy
         run: mypy app
       - name: Pytest

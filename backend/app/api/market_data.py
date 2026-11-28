@@ -105,9 +105,9 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
                 if not service.monitor.record_tick(tick):
                     continue
                 service.monitor.mark_stream_recovered()
-                yield f"event: tick\\ndata: {tick.model_dump_json()}\\n\\n"
+                yield f"event: tick\ndata: {tick.model_dump_json()}\n\n"
         except Exception:
-            yield 'event: feed_error\\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\\n\\n'
+            yield 'event: feed_error\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\n\n'
 
     return StreamingResponse(
         events(),

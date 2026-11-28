@@ -39,6 +39,7 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.mypy]
+plugins = ["pydantic.mypy"]
 python_version = "3.12"
 strict = true
 mypy_path = "."

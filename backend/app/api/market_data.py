@@ -1,14 +1,56 @@
 """Read-only market discovery, history, streaming and feed observability endpoints."""
 from collections.abc import AsyncIterator
+from threading import Lock
 from typing import cast
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from app.domain.models import ContractCapability, FeedStatus, Instrument, Tick
 from app.services.market_data import MarketDataService
 
 router = APIRouter(prefix="/market", tags=["market-data"])
+
+# Per-process cap: bounds upstream subscriptions, response tasks and per-client buffers.
+MAX_CONCURRENT_SSE_CONNECTIONS = 20
+
+
+class SSEConnectionLimiter:
+    """Thread-safe per-application limit for active SSE responses."""
+
+    def __init__(self, limit: int = MAX_CONCURRENT_SSE_CONNECTIONS) -> None:
+        if limit < 1:
+            raise ValueError("SSE connection limit must be positive.")
+        self.limit = limit
+        self._active = 0
+        self._lock = Lock()
+
+    def try_acquire(self) -> bool:
+        with self._lock:
+            if self._active >= self.limit:
+                return False
+            self._active += 1
+            return True
+
+    def release(self) -> None:
+        with self._lock:
+            if self._active <= 0:
+                raise RuntimeError("SSE connection limiter release without acquisition.")
+            self._active -= 1
+
+    @property
+    def active(self) -> int:
+        with self._lock:
+            return self._active
+
+
+def _sse_limiter(request: Request) -> SSEConnectionLimiter:
+    limiter = getattr(request.app.state, "sse_connection_limiter", None)
+    if limiter is None:
+        limiter = SSEConnectionLimiter()
+        request.app.state.sse_connection_limiter = limiter
+    return cast(SSEConnectionLimiter, limiter)
 
 
 def _service(request: Request) -> MarketDataService:
@@ -98,6 +140,16 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
     """Proxy normalized ticks as SSE; browser never opens a broker connection."""
     service = _service(request)
     await _require_active_instrument(service, symbol)
+    limiter = _sse_limiter(request)
+    if not limiter.try_acquire():
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "SSE_CONNECTION_LIMIT_REACHED",
+                "message": "The live stream connection limit has been reached.",
+            },
+            headers={"Retry-After": "5"},
+        )
 
     async def events() -> AsyncIterator[str]:
         try:
@@ -105,9 +157,9 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
                 if not service.monitor.record_tick(tick):
                     continue
                 service.monitor.mark_stream_recovered()
-                yield f"event: tick\ndata: {tick.model_dump_json()}\n\n"
+                yield f"event: tick\\ndata: {tick.model_dump_json()}\\n\\n"
         except Exception:
-            yield 'event: feed_error\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\n\n'
+            yield 'event: feed_error\\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\\n\\n'
 
     return StreamingResponse(
         events(),
@@ -117,4 +169,5 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
+        background=BackgroundTask(limiter.release),
     )

@@ -114,8 +114,9 @@ async def test_watch_rejects_symbols_not_discovered_as_active() -> None:
 async def test_non_retryable_stream_error_stops_reconnect_loop() -> None:
     class InvalidSymbolAdapter(ContractFixtureAdapter):
         def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            del symbol
+
             async def stream() -> AsyncIterator[Tick]:
-                del symbol
                 raise BrokerAdapterError(
                     BrokerError(
                         provider="fixture",

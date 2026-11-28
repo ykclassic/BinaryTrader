@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from app.domain.models import ContractCapability, Instrument, Tick
+from app.domain.models import BrokerMetadata, ContractCapability, Instrument, Tick
 
 
 @runtime_checkable
@@ -11,8 +11,8 @@ class MarketDataAdapter(Protocol):
     """Read-only market-data contract implemented by each provider adapter."""
 
     @property
-    def provider_name(self) -> str:
-        """Stable provider identifier, represented as a lowercase slug."""
+    def metadata(self) -> BrokerMetadata:
+        """Provider identity, API version and supported environment metadata."""
         ...
 
     async def list_active_instruments(self) -> Sequence[Instrument]:

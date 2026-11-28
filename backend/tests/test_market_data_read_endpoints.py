@@ -42,3 +42,63 @@ def test_sse_stream_proxies_normalized_tick_and_is_read_only() -> None:
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "event: tick" in response.text
     assert '"symbol":"TEST_SYMBOL"' in response.text
+
+def test_capability_provider_failure_is_normalized() -> None:
+    from collections.abc import Sequence
+
+    from app.domain.models import ContractCapability
+
+    class BrokenAdapter(ContractFixtureAdapter):
+        async def get_contract_capabilities(
+            self, symbol: str
+        ) -> Sequence[ContractCapability]:
+            del symbol
+            raise OSError("provider internal details")
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BrokenAdapter())
+    response = TestClient(app).get("/api/v1/market/instruments/TEST_SYMBOL/contracts")
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "CAPABILITY_DISCOVERY_UNAVAILABLE"
+    assert "provider internal details" not in response.text
+
+
+def test_history_provider_failure_is_normalized() -> None:
+    from collections.abc import Sequence
+    from datetime import datetime
+
+    from app.domain.models import Tick
+
+    class BrokenAdapter(ContractFixtureAdapter):
+        async def get_historical_ticks(
+            self, symbol: str, *, start: datetime | None = None, count: int = 100
+        ) -> Sequence[Tick]:
+            del symbol, start, count
+            raise OSError("provider internal details")
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BrokenAdapter())
+    response = TestClient(app).get("/api/v1/market/instruments/TEST_SYMBOL/history")
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "HISTORICAL_DATA_UNAVAILABLE"
+    assert "provider internal details" not in response.text
+
+
+def test_sse_provider_failure_is_sanitized() -> None:
+    from collections.abc import AsyncIterator
+
+    class BrokenAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator:
+            async def stream():
+                del symbol
+                raise OSError("private provider payload")
+                yield  # pragma: no cover
+
+            return stream()
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BrokenAdapter())
+    response = TestClient(app).get("/api/v1/market/instruments/TEST_SYMBOL/stream")
+    assert response.status_code == 200
+    assert "LIVE_FEED_UNAVAILABLE" in response.text
+    assert "private provider payload" not in response.text

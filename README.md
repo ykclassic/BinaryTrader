@@ -29,7 +29,8 @@ cd backend
 python -m venv .venv
 # Activate the virtual environment for your shell.
 python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
+python -m pip install -r requirements.lock
+python -m pip install --no-deps -e .
 uvicorn app.main:app --reload
 ```
 

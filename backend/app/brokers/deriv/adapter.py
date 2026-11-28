@@ -119,7 +119,11 @@ class DerivMarketDataAdapter:
         )
         return FeedStatus(
             provider="deriv",
-            state=FeedState.CONNECTED if connected else FeedState.STOPPED,
+            state=(
+                FeedState.SUBSCRIBED
+                if connected and any(self._queues.values())
+                else FeedState.CONNECTED if connected else FeedState.STOPPED
+            ),
             connected_at=self._connected_at,
             last_message_at=self._last_message_at,
             last_valid_tick_at=self._last_valid_tick_at,
@@ -284,10 +288,11 @@ class DerivMarketDataAdapter:
             self._last_valid_tick_at = tick.received_at
             for queue in tuple(self._queues.get(tick.symbol, ())):
                 if queue.full():
-                    try:
-                        queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        pass
+                    while not queue.empty():
+                        try:
+                            queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
                     queue.put_nowait(
                         self._normalized_adapter_error(
                             "SUBSCRIBER_OVERFLOW",

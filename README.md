@@ -39,7 +39,7 @@ The API exposes:
 - `GET /api/v1/health/ready` — readiness while no external service is required.
 - `/docs` — OpenAPI docs in non-production environments.
 
-Copy `.env.example` to `.env` at the repository root for local configuration. The backend settings use the `BT_` prefix. Do not place broker credentials in this file.
+Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/` directory. The backend settings use the `BT_` prefix. Do not place broker credentials in this file.
 
 ## Technology direction
 

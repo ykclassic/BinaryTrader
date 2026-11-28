@@ -1,7 +1,11 @@
 """Tests for read-only per-instrument market endpoints and SSE proxy."""
+from collections.abc import AsyncIterator, Sequence
+from datetime import datetime
+
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.domain.models import ContractCapability, Tick
 from app.main import create_app
 from app.services.market_data import MarketDataService
 from tests.fixtures.adapter_contract import ContractFixtureAdapter
@@ -14,8 +18,7 @@ def make_client() -> TestClient:
 
 
 def test_contract_capabilities_are_scoped_to_discovered_symbol() -> None:
-    client = make_client()
-    response = client.get("/api/v1/market/instruments/TEST_SYMBOL/contracts")
+    response = make_client().get("/api/v1/market/instruments/TEST_SYMBOL/contracts")
     assert response.status_code == 200
     assert response.json() == []
 
@@ -43,11 +46,8 @@ def test_sse_stream_proxies_normalized_tick_and_is_read_only() -> None:
     assert "event: tick" in response.text
     assert '"symbol":"TEST_SYMBOL"' in response.text
 
+
 def test_capability_provider_failure_is_normalized() -> None:
-    from collections.abc import Sequence
-
-    from app.domain.models import ContractCapability
-
     class BrokenAdapter(ContractFixtureAdapter):
         async def get_contract_capabilities(
             self, symbol: str
@@ -64,11 +64,6 @@ def test_capability_provider_failure_is_normalized() -> None:
 
 
 def test_history_provider_failure_is_normalized() -> None:
-    from collections.abc import Sequence
-    from datetime import datetime
-
-    from app.domain.models import Tick
-
     class BrokenAdapter(ContractFixtureAdapter):
         async def get_historical_ticks(
             self, symbol: str, *, start: datetime | None = None, count: int = 100
@@ -85,14 +80,11 @@ def test_history_provider_failure_is_normalized() -> None:
 
 
 def test_sse_provider_failure_is_sanitized() -> None:
-    from collections.abc import AsyncIterator
-
-    from app.domain.models import Tick
-
     class BrokenAdapter(ContractFixtureAdapter):
         def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            del symbol
+
             async def stream() -> AsyncIterator[Tick]:
-                del symbol
                 raise OSError("private provider payload")
                 yield  # pragma: no cover
 

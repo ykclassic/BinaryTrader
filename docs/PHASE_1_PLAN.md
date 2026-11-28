@@ -1,0 +1,225 @@
+# BinaryTrader — Phase 1 Implementation Plan
+
+- Phase: 1 of 10
+- Name: Foundation and broker integration
+- Status: Planned
+- Repository: ykclassic/BinaryTrader
+- Broker: Deriv public market-data API
+- Execution: Disabled; no demo or real orders
+- Completion: Evidence-based acceptance criteria
+
+## 1. Objective
+
+Establish a reproducible development foundation and prove BinaryTrader can connect to Deriv's unauthenticated public market-data WebSocket, discover active instruments and contract capabilities, retrieve historical ticks, subscribe to live ticks, normalize responses and expose feed health through a read-only API/UI.
+
+Phase 1 must not request trading authorization or invoke order placement.
+
+## 2. Scope
+
+### Included
+- Repository baseline and contribution conventions.
+- FastAPI backend and typed configuration.
+- Next.js/TypeScript frontend.
+- CI for backend tests/lint/type checks and frontend lint/typecheck/build.
+- Broker-neutral DTOs and adapter protocols.
+- Deriv public WebSocket transport.
+- Active-symbol discovery and per-symbol contract capability discovery.
+- Historical tick retrieval and live tick subscription.
+- Reconnect lifecycle and timestamp/freshness/latency diagnostics.
+- Read-only API endpoints and basic instrument/feed-status UI.
+- Documentation and local development instructions.
+
+### Excluded
+- User authentication and multi-tenant account management.
+- Deriv OAuth, PAT handling and OTP-authenticated sessions.
+- Account balances or portfolio access.
+- Trading proposals, buy, sell, cancel or update contract operations.
+- Demo and live orders.
+- Strategy signals and ML.
+- Persistent tick archive/backtesting engine (Phase 2).
+- Payments, deposits, withdrawals or subscription billing.
+
+## 3. Work breakdown
+
+### BT-P1-001 — Repository foundation
+- Add README, specification, architecture and Phase 1 plan.
+- Add .gitignore, .env.example and contribution guidance.
+- Establish backend/frontend roots and dependency lockfiles.
+- Define short-lived feature branches, CI-required PRs and review before merge to main.
+
+Acceptance:
+- Clean clone follows documented setup.
+- No secrets or machine-specific files are tracked.
+- Dependency versions are pinned/locked.
+- README distinguishes implemented functionality from planned functionality.
+
+### BT-P1-002 — Backend foundation
+- FastAPI app factory and versioned router.
+- Typed settings with validation and safe defaults.
+- Structured logging with request/correlation ID.
+- Liveness and readiness endpoints.
+- Explicit exception/error response conventions.
+- CORS allowlist from environment; no wildcard production configuration.
+
+Acceptance:
+- App starts with documented local configuration.
+- Health endpoints return correct status.
+- Invalid required configuration fails startup with actionable non-secret error.
+- Logs do not contain tokens or sensitive payloads.
+
+### BT-P1-003 — Frontend foundation
+- Next.js + TypeScript app.
+- Typed API client and environment validation.
+- Minimal dashboard with broker/feed status and instrument explorer.
+- Loading, empty, stale, disconnected and error states.
+- No broker credentials stored in browser storage.
+
+Acceptance:
+- Lint, typecheck and production build pass.
+- UI clearly labels public market-data and read-only status.
+- UI never shows connected/healthy when API reports degraded or stale.
+
+### BT-P1-004 — Broker-neutral contracts
+- Define normalized Instrument, ContractCapability, Tick, FeedStatus and BrokerError types.
+- Define MarketDataAdapter protocol.
+- Define explicit unsupported-capability error.
+- Add adapter contract tests with fixtures.
+
+Acceptance:
+- Domain packages contain no Deriv-specific response fields or imports.
+- Adapter fixture tests validate normalization and error mapping.
+- Unknown durations, contract types and fields remain unknown, not guessed.
+
+### BT-P1-005 — Deriv public market-data adapter
+- Implement public WebSocket connection using current documented endpoint.
+- Implement active_symbols discovery.
+- Implement contracts_for per symbol.
+- Implement ticks_history.
+- Implement ticks subscription.
+- Validate inbound messages and provider errors.
+- Add bounded reconnect with jitter, heartbeat handling where supported and resubscription.
+
+Acceptance:
+- Public connection works without an account token.
+- Active symbols are retrieved and normalized.
+- Contract capabilities are retrieved per symbol, never generalized across symbols.
+- Historical ticks retain provider timestamps.
+- Live tick stream produces normalized events.
+- Reconnect restores subscriptions without duplicate consumer registration.
+- Rate-limit errors trigger backoff and degraded status.
+
+### BT-P1-006 — Data quality and observability
+- Record provider event timestamp and local receive timestamp separately.
+- Compute receive latency/event lag where clock assumptions permit.
+- Detect stale feed, malformed quote, invalid timestamp, duplicate and out-of-order ticks where identifiers permit.
+- Expose connection state, last message, last valid tick, reconnect count and error category.
+- Add bounded in-memory latest-tick cache only; no unbounded accumulation.
+
+Acceptance:
+- Stale feed is explicitly marked stale.
+- Invalid messages do not update last-valid-tick time.
+- Out-of-order data is not silently treated as current.
+- Metrics/logs support diagnosis without recording secrets.
+
+### BT-P1-007 — Read-only API and UI
+- Expose broker metadata, instrument list, per-symbol contract capabilities and market-data status.
+- Display last update and feed quality.
+- No execution routes.
+
+Acceptance:
+- API schemas are documented and typed.
+- UI states match backend feed status.
+- No endpoint can place, cancel or modify a trade.
+- Automated test confirms execution capability is absent/disabled.
+
+### BT-P1-008 — CI and release evidence
+- Backend formatting/lint, tests and type checks.
+- Frontend lint, typecheck and build.
+- Adapter contract tests run without live provider access.
+- Network integration tests are separately marked and run manually or on controlled schedule.
+- Add CI status badge only after workflow is verified.
+
+Acceptance:
+- Required CI checks pass on PR.
+- CI is deterministic and does not require personal credentials.
+- No live broker account or order operation is used by CI.
+
+## 4. Implementation order
+
+1. BT-P1-001 repository foundation.
+2. BT-P1-002 backend skeleton and health.
+3. BT-P1-004 domain contracts and adapter protocol.
+4. BT-P1-005 Deriv public adapter.
+5. BT-P1-006 feed quality and observability.
+6. BT-P1-003 frontend foundation.
+7. BT-P1-007 read-only API/UI integration.
+8. BT-P1-008 CI hardening and acceptance evidence.
+
+Validate backend contracts before building the UI around them.
+
+## 5. Phase 1 test matrix
+
+| Area | Required test |
+|---|---|
+| Configuration | Missing/invalid settings fail safely |
+| Health | Liveness and readiness semantics |
+| Adapter mapping | Recorded provider fixtures normalize correctly |
+| Symbol discovery | Empty, malformed and valid response handling |
+| Contract discovery | Unsupported symbol/contract and unknown duration handling |
+| Historical ticks | Timestamp, count, empty result and provider error |
+| Streaming | Connect, subscribe, disconnect, reconnect, resubscribe |
+| Data quality | Stale, duplicate, out-of-order and malformed ticks |
+| Rate limiting | Backoff without reconnect storm |
+| API | Read-only contract and error schemas |
+| Frontend | Loading, stale, degraded, disconnected and error states |
+| Security | No secrets in client bundle/logs; no execution route |
+| CI | Deterministic checks pass without broker credentials |
+
+## 6. Definition of done
+
+Phase 1 is complete only when:
+1. A clean clone can be installed and run using the documentation.
+2. Backend and frontend CI checks pass.
+3. Deriv public endpoint discovery works with a recorded test procedure.
+4. Active instruments and per-symbol contract capabilities are visible.
+5. Historical tick retrieval and live tick subscription work.
+6. Reconnect and stale-data tests pass.
+7. Source timestamps and receive timestamps are preserved.
+8. UI accurately reports health and data freshness.
+9. No account token, trade scope, buy/sell operation or live order is used.
+10. A Phase 1 evidence report records commit SHA, test results, provider observations, known limitations and remaining risks.
+
+## 7. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Broker API changes | Pin/record schema version; adapter contract tests |
+| Provider rate limits | Reuse connections, subscribe, pace requests, back off |
+| Feed granularity unsuitable for 5s | Measure update cadence; keep 5s research-only |
+| Clock skew | Record source and receive timestamps; monitor system clock |
+| WebSocket instability on free hosting | Validate persistent worker hosting before deployment |
+| Instrument capability changes | TTL cache and refresh |
+| False health indication | Derive status from last valid tick and connection state |
+| Scope creep into execution | No trade credentials or order methods in Phase 1 |
+
+## 8. Evidence report template
+
+- Repository commit:
+- Date/time UTC:
+- Backend CI:
+- Frontend CI:
+- Deriv public connection:
+- Active-symbol count:
+- Contract-capability samples:
+- Historical tick test:
+- Live tick test:
+- Observed tick cadence:
+- Median/p95 receive latency:
+- Disconnect/reconnect test:
+- Stale-data test:
+- API/UI verification:
+- Security boundary verification:
+- Known limitations:
+- Phase 2 blockers:
+
+Do not fill unknown values with estimates. Mark them not measured.

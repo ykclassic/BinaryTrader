@@ -206,7 +206,8 @@ def test_sse_normalizes_instrument_discovery_failure_before_streaming() -> None:
     assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
     assert "private discovery details" not in response.text
 
-def test_sse_connection_limit_rejects_excess_concurrent_streams_and_releases_slot() -> None:
+def test_sse_connection_limit_rejects_excess_concurrent_streams_and_releases_slot(
+) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
@@ -220,8 +221,7 @@ def test_sse_connection_limit_rejects_excess_concurrent_streams_and_releases_slo
             async def stream() -> AsyncIterator[Tick]:
                 entered_stream.set()
                 # Event-based synchronization makes the overlap deterministic.
-                while not release_stream.wait(timeout=0.01):
-                    pass
+                assert release_stream.wait(timeout=2), "test did not release the first stream"
                 async for tick in super(BlockingAdapter, self).subscribe_ticks(symbol):
                     yield tick
 

@@ -135,3 +135,23 @@ async def test_non_retryable_stream_error_stops_reconnect_loop() -> None:
     await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
     assert service.monitor.state.value == "degraded"
     await service.close()
+
+
+@pytest.mark.asyncio
+async def test_watch_requires_discovery_before_subscription() -> None:
+    service = MarketDataService(ContractFixtureAdapter())
+    with pytest.raises(RuntimeError):
+        service.watch("TEST_SYMBOL")
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_watch_does_not_create_duplicate_task() -> None:
+    adapter = ReconnectingAdapter()
+    service = MarketDataService(adapter, reconnect_initial_seconds=0.01)
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    first_task = service._tasks["TEST_SYMBOL"]
+    service.watch("TEST_SYMBOL")
+    assert service._tasks["TEST_SYMBOL"] is first_task
+    await service.close()

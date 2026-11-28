@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from app.domain.models import BrokerMetadata, ContractCapability, Instrument, Tick
+from app.domain.models import BrokerMetadata, ContractCapability, FeedStatus, Instrument, Tick
 
 
 @runtime_checkable
@@ -13,6 +13,18 @@ class MarketDataAdapter(Protocol):
     @property
     def metadata(self) -> BrokerMetadata:
         """Provider identity, API version and supported environment metadata."""
+        ...
+
+    async def connect(self) -> None:
+        """Establish the provider's public market-data connection."""
+        ...
+
+    async def close(self) -> None:
+        """Close connections and release subscriptions."""
+        ...
+
+    async def get_feed_status(self) -> FeedStatus:
+        """Return normalized connection and feed-health information."""
         ...
 
     async def list_active_instruments(self) -> Sequence[Instrument]:

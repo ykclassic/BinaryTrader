@@ -61,6 +61,8 @@ class FakeWebSocket:
                 "tick": {"symbol": request["ticks"], "quote": "1.25", "epoch": 1767225602},
                 "subscription": {"id": "sub-1"},
             }
+        elif "forget" in request:
+            response = {"req_id": request_id, "msg_type": "forget", "forget": 1}
         else:
             response = {"req_id": request_id, "error": {"code": "InvalidRequest", "message": "bad"}}
         await self.messages.put(json.dumps(response))
@@ -118,6 +120,7 @@ async def test_deriv_adapter_streams_initial_tick(fake_socket: FakeWebSocket) ->
     assert tick.symbol == "1HZ100V"
     assert str(tick.quote) == "1.25"
     await stream.aclose()
+    assert any(request.get("forget") == "sub-1" for request in fake_socket.sent)
     await adapter.close()
 
 

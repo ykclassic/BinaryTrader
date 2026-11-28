@@ -87,9 +87,11 @@ def test_history_provider_failure_is_normalized() -> None:
 def test_sse_provider_failure_is_sanitized() -> None:
     from collections.abc import AsyncIterator
 
+    from app.domain.models import Tick
+
     class BrokenAdapter(ContractFixtureAdapter):
-        def subscribe_ticks(self, symbol: str) -> AsyncIterator:
-            async def stream():
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
                 del symbol
                 raise OSError("private provider payload")
                 yield  # pragma: no cover

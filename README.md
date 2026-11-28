@@ -50,7 +50,7 @@ Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/
 - Persistence: PostgreSQL when durable state is introduced
 - Cache/coordination: Redis only where justified
 - Tests: pytest, provider-neutral adapter contract tests
-- CI: GitHub Actions backend lint, format, type-check and tests
+- CI: GitHub Actions backend lint, strict type-check and tests
 
 ## Engineering principles
 

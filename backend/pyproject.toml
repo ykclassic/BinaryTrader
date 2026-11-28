@@ -12,6 +12,7 @@ dependencies = [
     "pydantic==2.10.6",
     "pydantic-settings==2.8.1",
     "uvicorn==0.34.0",
+    "websockets==15.0.1",
 ]
 
 [project.optional-dependencies]
@@ -19,6 +20,7 @@ dev = [
     "httpx==0.28.1",
     "mypy==1.15.0",
     "pytest==8.3.5",
+    "pytest-asyncio==0.25.3",
     "pytest-cov==6.0.0",
     "ruff==0.11.2",
 ]
@@ -30,6 +32,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 100

@@ -214,7 +214,8 @@ async def run_validation(args: argparse.Namespace) -> dict[str, Any]:
             try:
                 history = await adapter.get_historical_ticks(instrument.symbol, count=100)
                 item["historical_ticks"] = {
-                    "retrieved": True,
+                    "response_received": True,
+                    "retrieved": bool(history),
                     "count": len(history),
                     "sample": [tick_record(tick) for tick in history[:5]],
                     "latest": tick_record(history[-1]) if history else None,

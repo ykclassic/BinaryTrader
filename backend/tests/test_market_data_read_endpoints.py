@@ -96,3 +96,21 @@ def test_sse_provider_failure_is_sanitized() -> None:
     assert response.status_code == 200
     assert "LIVE_FEED_UNAVAILABLE" in response.text
     assert "private provider payload" not in response.text
+
+def test_instrument_discovery_failure_blocks_symbol_specific_endpoints() -> None:
+    from collections.abc import Sequence
+
+    from app.domain.models import Instrument
+
+    class BrokenDiscoveryAdapter(ContractFixtureAdapter):
+        async def list_active_instruments(self) -> Sequence[Instrument]:
+            raise OSError("provider discovery details")
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(BrokenDiscoveryAdapter())
+    response = TestClient(app).get(
+        "/api/v1/market/instruments/TEST_SYMBOL/contracts"
+    )
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "MARKET_DATA_PROVIDER_UNAVAILABLE"
+    assert "provider discovery details" not in response.text

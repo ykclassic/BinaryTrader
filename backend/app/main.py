@@ -110,6 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         lifespan=lifespan,
     )
+    app.state.settings = resolved
     app.add_middleware(
         RequestContextMiddleware,
         header_name=resolved.request_id_header,

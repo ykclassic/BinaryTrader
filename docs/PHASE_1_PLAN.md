@@ -2,7 +2,7 @@
 
 - Phase: 1 of 10
 - Name: Foundation and broker integration
-- Status: In progress — backend read-only market-data milestone merged; live provider validation and frontend remain outstanding
+- Status: In progress — backend read-only data path live-validated; BT-P1-003 dashboard implemented pending CI and integration verification
 - Repository: ykclassic/BinaryTrader
 - Broker: Deriv public market-data API
 - Execution: Disabled; no demo or real orders
@@ -151,10 +151,32 @@ Acceptance:
 | BT-P1-001 | Complete | Repository conventions, environment template and contributor guidance are in main. |
 | BT-P1-002 | Complete | FastAPI app factory, validated settings, structured logging and health endpoints. |
 | BT-P1-004 | Complete | Provider-neutral models/protocol, reusable adapter fixture tests and normalized broker errors. |
-| BT-P1-005 | Implemented; opt-in live runner prepared, execution pending | Deriv public WebSocket adapter supports active symbols, per-symbol contract types, history and tick subscriptions. The opt-in runner and manual GitHub Actions workflow are prepared; no live run evidence has been captured yet. |
-| BT-P1-006 | Implemented; opt-in live runner prepared, execution pending | Freshness monitor, source-time ordering checks, bounded reconnect backoff and feed status tests. The runner measures actual receive cadence, timestamp deltas, controlled reconnect/subscription restoration and stale detection from a real tick. These measurements remain unverified until the workflow is run. |
-| BT-P1-007 | API complete; UI pending | Read-only instruments and feed-status endpoints are implemented. Frontend dashboard and contract-capability UI are not implemented. |
-| BT-P1-008 | Backend checks complete | GitHub Actions passes Ruff, mypy and pytest. Frontend checks do not exist yet. |
+| BT-P1-005 | Implemented; live-validated | Public Deriv WebSocket live validation discovered 95 active instruments and successfully retrieved contract metadata, historical ticks and live ticks for three selected instruments. |
+| BT-P1-006 | Implemented; selected scenarios live-validated | Live test observed approximately 1-second tick cadence, controlled reconnect/resubscription and stale-feed detection. It did not test an uncontrolled network partition or long-term reliability. |
+| BT-P1-007 | API/UI implementation in progress | Added read-only per-instrument contracts/history endpoints and SSE tick proxy; BT-P1-003 dashboard consumes broker-neutral API contracts. Awaiting CI and browser/API integration verification. |
+| BT-P1-008 | Backend CI established; frontend CI added in this PR | Backend CI evidence is recorded below. Frontend lint, typecheck and production build workflow is added; result pending. |
+
+
+### BT-P1-003 frontend implementation (2026-11-29)
+
+- Dashboard: `frontend/` — Next.js App Router and strict TypeScript.
+- Read-only views: market overview, grouped/searchable instrument explorer, SSE live monitor, per-symbol capabilities, historical ticks and system health.
+- API additions: per-instrument contracts, bounded history and SSE endpoints; all remain GET-only.
+- No browser-to-Deriv connection, broker credential storage, account authorization, proposal or order operation.
+- UI hides the selected quote unless the stream is live and the normalized feed status is fresh.
+- Null expiry fields remain explicitly unverified.
+- Frontend CI: `.github/workflows/frontend-ci.yml` (lint, typecheck, production build); execution evidence pending.
+
+### Live Deriv validation evidence (2026-11-29)
+
+- Workflow run: [46199762355](https://github.com/ykclassic/BinaryTrader/actions/runs/46199762355) — succeeded.
+- Provider discovery: 95 instruments returned and active.
+- Three provider-discovered instruments were observed for 60 seconds; 183 ticks total (61 per instrument).
+- Median receive intervals were approximately 1,002 ms; p95 approximately 1,110–1,125 ms.
+- Historical retrieval returned 100 ticks per selected instrument.
+- Controlled client disconnect/reconnect restored a live subscription; stale detection was observed after the configured 3-second threshold.
+- Provider timestamp-to-receive deltas are not calibrated one-way network latency.
+- Contract expiry, currency and stake limits remained null/unverified in the normalized evidence. Do not infer short-expiry support.
 
 ### Merged backend evidence
 

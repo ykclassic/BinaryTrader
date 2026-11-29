@@ -4,6 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
+import anyio
 import pytest
 
 from app.brokers.deriv import adapter as adapter_module
@@ -72,7 +73,6 @@ class FakeWebSocket:
     async def close(self) -> None:
         await self.messages.put(None)
 
-
 @pytest.fixture
 def fake_socket(monkeypatch: pytest.MonkeyPatch) -> FakeWebSocket:
     socket = FakeWebSocket()
@@ -84,7 +84,6 @@ def fake_socket(monkeypatch: pytest.MonkeyPatch) -> FakeWebSocket:
     monkeypatch.setattr(adapter_module, "connect", fake_connect)
     return socket
 
-
 @pytest.mark.asyncio
 async def test_deriv_adapter_discovers_active_instruments(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
@@ -93,7 +92,6 @@ async def test_deriv_adapter_discovers_active_instruments(fake_socket: FakeWebSo
     assert instruments[0].symbol == "1HZ100V"
     assert fake_socket.sent[0]["active_symbols"] == "full"
     await adapter.close()
-
 
 @pytest.mark.asyncio
 async def test_deriv_adapter_rejects_empty_active_symbol_list(fake_socket: FakeWebSocket) -> None:
@@ -107,7 +105,6 @@ async def test_deriv_adapter_rejects_empty_active_symbol_list(fake_socket: FakeW
     with pytest.raises(BrokerAdapterError, match="empty"):
         await adapter.list_active_instruments()
     await adapter.close()
-
 
 @pytest.mark.asyncio
 async def test_deriv_adapter_rejects_malformed_active_symbol_record(
@@ -124,7 +121,6 @@ async def test_deriv_adapter_rejects_malformed_active_symbol_record(
         await adapter.list_active_instruments()
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_deriv_adapter_maps_per_symbol_contract_types(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
@@ -134,7 +130,6 @@ async def test_deriv_adapter_maps_per_symbol_contract_types(fake_socket: FakeWeb
     assert capabilities[0].expiry_seconds is None
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_deriv_adapter_reads_historical_ticks(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
@@ -142,7 +137,6 @@ async def test_deriv_adapter_reads_historical_ticks(fake_socket: FakeWebSocket) 
     assert [str(tick.quote) for tick in ticks] == ["1.20", "1.21"]
     assert fake_socket.sent[0]["style"] == "ticks"
     await adapter.close()
-
 
 @pytest.mark.asyncio
 async def test_deriv_adapter_streams_initial_tick(fake_socket: FakeWebSocket) -> None:
@@ -155,7 +149,6 @@ async def test_deriv_adapter_streams_initial_tick(fake_socket: FakeWebSocket) ->
     assert any(request.get("forget") == "sub-1" for request in fake_socket.sent)
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_deriv_provider_errors_are_normalized(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
@@ -166,7 +159,6 @@ async def test_deriv_provider_errors_are_normalized(fake_socket: FakeWebSocket) 
     assert not captured.value.error.retryable
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_adapter_connection_status_is_explicit(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
@@ -176,8 +168,6 @@ async def test_adapter_connection_status_is_explicit(fake_socket: FakeWebSocket)
     status = await adapter.get_feed_status()
     assert status.state.value == "connected"
     await adapter.close()
-
-
 
 @pytest.mark.asyncio
 async def test_connection_failure_is_normalized(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -193,7 +183,6 @@ async def test_connection_failure_is_normalized(monkeypatch: pytest.MonkeyPatch)
     assert captured.value.error.retryable
     assert "network details" not in captured.value.error.message
 
-
 @pytest.mark.asyncio
 async def test_historical_tick_arguments_are_validated(fake_socket: FakeWebSocket) -> None:
     from datetime import datetime
@@ -204,7 +193,6 @@ async def test_historical_tick_arguments_are_validated(fake_socket: FakeWebSocke
     with pytest.raises(ValueError):
         await adapter.get_historical_ticks("1HZ100V", start=datetime(2026, 1, 1))
     await adapter.close()
-
 
 @pytest.mark.asyncio
 async def test_malformed_provider_responses_are_normalized(fake_socket: FakeWebSocket) -> None:
@@ -236,7 +224,6 @@ async def test_malformed_provider_responses_are_normalized(fake_socket: FakeWebS
         await adapter.get_historical_ticks("1HZ100V")
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_subscriber_queue_overflow_fails_closed() -> None:
     import asyncio
@@ -254,7 +241,6 @@ async def test_subscriber_queue_overflow_fails_closed() -> None:
     assert isinstance(error, BrokerAdapterError)
     assert error.error.code == "SUBSCRIBER_OVERFLOW"
 
-
 @pytest.mark.asyncio
 async def test_request_timeout_is_normalized(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter(request_timeout_seconds=0.01)
@@ -267,7 +253,6 @@ async def test_request_timeout_is_normalized(fake_socket: FakeWebSocket) -> None
         await adapter._request({"active_symbols": "full"})
     assert captured.value.error.code == "REQUEST_TIMEOUT"
     await adapter.close()
-
 
 @pytest.mark.asyncio
 async def test_reader_ignores_invalid_json_and_updates_last_message(
@@ -283,14 +268,12 @@ async def test_reader_ignores_invalid_json_and_updates_last_message(
     assert status.last_message_at is not None
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_adapter_connect_is_idempotent(fake_socket: FakeWebSocket) -> None:
     adapter = DerivMarketDataAdapter()
     await asyncio.gather(adapter.connect(), adapter.connect())
     assert (await adapter.get_feed_status()).state.value == "connected"
     await adapter.close()
-
 
 @pytest.mark.asyncio
 async def test_subscribe_error_removes_local_queue(fake_socket: FakeWebSocket) -> None:
@@ -308,7 +291,6 @@ async def test_subscribe_error_removes_local_queue(fake_socket: FakeWebSocket) -
     assert not adapter._queues
     await adapter.close()
 
-
 @pytest.mark.asyncio
 async def test_adapter_metadata_declares_public_market_data_only() -> None:
     adapter = DerivMarketDataAdapter()
@@ -316,7 +298,6 @@ async def test_adapter_metadata_declares_public_market_data_only() -> None:
     assert metadata.provider == "deriv"
     assert metadata.api_version == "public-options-websocket"
     assert metadata.supported_environments
-
 
 @pytest.mark.asyncio
 async def test_historical_response_missing_history_is_rejected(fake_socket: FakeWebSocket) -> None:
@@ -329,4 +310,111 @@ async def test_historical_response_missing_history_is_rejected(fake_socket: Fake
     adapter._request = missing_history  # type: ignore[method-assign]
     with pytest.raises(BrokerAdapterError):
         await adapter.get_historical_ticks("1HZ100V")
+    await adapter.close()
+
+@pytest.mark.asyncio
+async def test_repeated_waiting_subscriber_cancellation_shields_unsubscribe(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter(cleanup_timeout_seconds=0.5)
+    original_send = fake_socket.send
+    subscribed = asyncio.Event()
+
+    async def omit_initial_tick(raw: str) -> None:
+        request = json.loads(raw)
+        if "ticks" in request:
+            fake_socket.sent.append(request)
+            await fake_socket.messages.put(
+                json.dumps(
+                    {
+                        "req_id": request["req_id"],
+                        "msg_type": "tick",
+                        "subscription": {"id": "sub-1"},
+                    }
+                )
+            )
+            return
+        await original_send(raw)
+
+    fake_socket.send = omit_initial_tick  # type: ignore[method-assign]
+    original_request = adapter._request
+
+    async def tracked_request(payload: dict[str, Any]) -> dict[str, Any]:
+        response = await original_request(payload)
+        if "ticks" in payload:
+            subscribed.set()
+        return response
+
+    adapter._request = tracked_request  # type: ignore[method-assign]
+
+    async def consume() -> None:
+        async for _tick in adapter.subscribe_ticks("1HZ100V"):
+            pass
+
+    for cycle in range(5):
+        subscribed.clear()
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(consume)
+            await asyncio.wait_for(subscribed.wait(), timeout=1)
+            await asyncio.sleep(0)
+            task_group.cancel_scope.cancel()
+
+        forget_requests = [item for item in fake_socket.sent if item.get("forget") == "sub-1"]
+        assert len(forget_requests) == cycle + 1
+        assert not adapter._queues
+
+    await adapter.close()
+
+@pytest.mark.asyncio
+async def test_unsubscribe_cleanup_has_a_bounded_timeout(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter(cleanup_timeout_seconds=0.02)
+    original_send = fake_socket.send
+    subscribed = asyncio.Event()
+
+    async def ignore_forget_and_omit_initial_tick(raw: str) -> None:
+        request = json.loads(raw)
+        if "forget" in request:
+            fake_socket.sent.append(request)
+            return
+        if "ticks" in request:
+            fake_socket.sent.append(request)
+            await fake_socket.messages.put(
+                json.dumps(
+                    {
+                        "req_id": request["req_id"],
+                        "msg_type": "tick",
+                        "subscription": {"id": "sub-1"},
+                    }
+                )
+            )
+            return
+        await original_send(raw)
+
+    fake_socket.send = ignore_forget_and_omit_initial_tick  # type: ignore[method-assign]
+    original_request = adapter._request
+
+    async def tracked_request(payload: dict[str, Any]) -> dict[str, Any]:
+        response = await original_request(payload)
+        if "ticks" in payload:
+            subscribed.set()
+        return response
+
+    adapter._request = tracked_request  # type: ignore[method-assign]
+
+    async def consume() -> None:
+        async for _tick in adapter.subscribe_ticks("1HZ100V"):
+            pass
+
+    async def cancel_consumer() -> None:
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(consume)
+            await asyncio.wait_for(subscribed.wait(), timeout=1)
+            await asyncio.sleep(0)
+            task_group.cancel_scope.cancel()
+
+    await asyncio.wait_for(cancel_consumer(), timeout=1)
+    assert any(item.get("forget") == "sub-1" for item in fake_socket.sent)
+    assert not adapter._queues
     await adapter.close()

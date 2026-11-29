@@ -9,6 +9,7 @@ description = "Provider-neutral backend foundation for BinaryTrader"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi==0.115.12",
+    "anyio==4.16.0",
     "pydantic==2.10.6",
     "pydantic-settings==2.8.1",
     "uvicorn==0.34.0",

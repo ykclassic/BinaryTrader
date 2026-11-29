@@ -1,8 +1,9 @@
 """Validated application settings."""
 from functools import lru_cache
+from ipaddress import ip_network
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DERIV_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public"
@@ -25,6 +26,16 @@ class Settings(BaseSettings):
         default="/api/v1", pattern=r"^/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+$"
     )
     allowed_origins: tuple[str, ...] = ()
+    # Only configured proxy networks may supply X-Forwarded-For.
+    trusted_proxy_hosts: tuple[str, ...] = ()
+
+    @field_validator("trusted_proxy_hosts")
+    @classmethod
+    def validate_trusted_proxy_hosts(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        for value in values:
+            ip_network(value, strict=False)
+        return values
+
     request_id_header: str = Field(
         default="X-Request-ID", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$"
     )

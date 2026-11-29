@@ -40,19 +40,22 @@ The API exposes:
 - `GET /api/v1/health/ready` — readiness while no external service is required.
 - `GET /api/v1/market/instruments` — provider-discovered active instruments (requires `BT_MARKET_DATA_ENABLED=true`).
 - `GET /api/v1/market/feed-status` — normalized connection and feed-freshness status.
+- `GET /api/v1/market/instruments/{symbol}/contracts` — capabilities for the exact active instrument.
+- `GET /api/v1/market/instruments/{symbol}/history?count=100` — bounded historical ticks.
+- `GET /api/v1/market/instruments/{symbol}/stream` — normalized live ticks over server-sent events (SSE).
 - `/docs` — OpenAPI docs in non-production environments.
 
-Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/` directory. Set `BT_MARKET_DATA_ENABLED=true` to enable the public Deriv data adapter. Set `BT_MARKET_WATCH_SYMBOLS` to a JSON array of provider-discovered symbols to monitor. The backend settings use the `BT_` prefix. No account token is required for public market data; do not add trading credentials. CI uses mocked provider responses; a live Deriv handshake, observed tick cadence and production deployment have not yet been verified.
+Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/` directory. Set `BT_MARKET_DATA_ENABLED=true` to enable the public Deriv data adapter. Set `BT_MARKET_WATCH_SYMBOLS` to a JSON array of provider-discovered symbols to monitor. The backend settings use the `BT_` prefix. No account token is required for public market data; do not add trading credentials. The public Deriv feed has been live-validated through the opt-in GitHub Actions runner: 95 active instruments were discovered, and three selected symbols returned historical and live ticks during a 60-second observation. This does not establish long-term uptime, production deployment, five-second contract support, or verified expiry/stake limits.
 
 ## Technology direction
 
-- Frontend: Next.js + TypeScript (not yet implemented)
+- Frontend: Next.js + TypeScript read-only Market Intelligence Dashboard (`frontend/`)
 - Backend: Python + FastAPI
 - Streaming: asynchronous public WebSocket client in the API process; a standalone persistent worker is not yet implemented
 - Persistence: PostgreSQL when durable state is introduced
 - Cache/coordination: Redis only where justified
 - Tests: pytest, provider-neutral adapter contract tests
-- CI: GitHub Actions backend lint, strict type-check and tests
+- CI: GitHub Actions backend lint/type-check/tests and frontend lint/typecheck/production build
 
 ## Engineering principles
 
@@ -62,3 +65,19 @@ Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/
 4. Idempotent order commands and durable audit before execution is introduced.
 5. No profitability claims from in-sample results or raw win rate alone.
 6. Every phase requires test evidence, not merely a merged pull request.
+
+
+## Frontend
+
+The first release is a read-only Market Intelligence Dashboard.
+
+```bash
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+Set `NEXT_PUBLIC_API_BASE_URL` to the FastAPI origin and `NEXT_PUBLIC_API_PREFIX` to the same path configured by backend `BT_API_PREFIX` (default `/api/v1`). The dashboard refreshes the provider-discovered instrument catalogue every five seconds so changes in instrument availability update the backend's active-symbol cache. Include the frontend origin in backend `BT_ALLOWED_ORIGINS`. The browser calls only the FastAPI API; live ticks are proxied by the backend using SSE. No Deriv token or trading credential belongs in frontend configuration.
+
+See [frontend dashboard/API behavior](docs/FRONTEND_MARKET_INTELLIGENCE.md).

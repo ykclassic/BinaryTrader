@@ -489,8 +489,6 @@ async def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quot
 
 @pytest.mark.asyncio
 async def test_sse_releases_permits_when_asgi_send_fails_on_disconnect() -> None:
-    from starlette.requests import ClientDisconnect
-
     from app.api.market_data import SSEConnectionLimiter
 
     closed = asyncio.Event()
@@ -557,9 +555,13 @@ async def test_sse_releases_permits_when_asgi_send_fails_on_disconnect() -> None
         "state": {},
     }
 
-    with pytest.raises(ClientDisconnect):
+    with pytest.raises(ExceptionGroup) as captured:
         await asyncio.wait_for(app(scope, receive, send), timeout=2)
 
+    assert any(
+        isinstance(error, OSError)
+        for error in captured.value.exceptions
+    ), "ASGI send failure was not propagated"
     assert closed.is_set(), "upstream iterator was not closed after send failure"
     assert limiter.release_calls == 1, "SSE permit must be released exactly once"
     assert limiter.active == 0

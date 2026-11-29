@@ -453,7 +453,10 @@ def test_sse_client_identity_rejects_oversized_forwarded_chain() -> None:
     assert captured.value.detail == {"code": "INVALID_FORWARDED_CLIENT_CHAIN"}
 
 
-def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quota() -> None:
+@pytest.mark.asyncio
+async def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quota() -> None:
+    import httpx
+
     from app.api.market_data import SSEConnectionLimiter
 
     app = create_app(
@@ -465,11 +468,19 @@ def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quota() ->
     app.state.market_data_service = MarketDataService(ContractFixtureAdapter())
     limiter = SSEConnectionLimiter(limit=20, per_client_limit=3)
     app.state.sse_connection_limiter = limiter
-
-    response = TestClient(app).get(
-        "/api/v1/market/instruments/TEST_SYMBOL/stream",
-        headers={"X-Forwarded-For": "203.0.113.9, invalid"},
+    transport = httpx.ASGITransport(
+        app=app,
+        client=("198.51.100.10", 1234),
     )
+
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+    ) as client:
+        response = await client.get(
+            "/api/v1/market/instruments/TEST_SYMBOL/stream",
+            headers={"X-Forwarded-For": "203.0.113.9, invalid"},
+        )
 
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "INVALID_FORWARDED_CLIENT_CHAIN"

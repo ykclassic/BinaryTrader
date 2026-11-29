@@ -1,4 +1,7 @@
 """Read-only market discovery, history, streaming and feed observability endpoints."""
+import logging
+
+import anyio
 from collections.abc import AsyncGenerator, AsyncIterator
 from ipaddress import ip_address, ip_network
 from threading import Lock
@@ -12,7 +15,10 @@ from app.core.config import Settings
 from app.domain.models import ContractCapability, FeedStatus, Instrument, Tick
 from app.services.market_data import MarketDataService
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/market", tags=["market-data"])
+SSE_UPSTREAM_CLOSE_TIMEOUT_SECONDS = 5.0
 
 # The global cap remains per application process; the per-client cap prevents
 # one caller from monopolizing that shared capacity.
@@ -222,9 +228,23 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
         except Exception:
             yield 'event: feed_error\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\n\n'
         finally:
-            # Async-for does not guarantee closure of the nested generator on
-            # response cancellation; explicitly close it on client disconnect.
-            await subscription.aclose()
+            # Response cancellation must not interrupt closure of the nested
+            # provider iterator. Bound cleanup so a broken provider cannot
+            # indefinitely delay request-task cancellation.
+            try:
+                with anyio.CancelScope(shield=True):
+                    with anyio.fail_after(SSE_UPSTREAM_CLOSE_TIMEOUT_SECONDS):
+                        await subscription.aclose()
+            except TimeoutError:
+                logger.warning(
+                    "sse_upstream_iterator_close_timed_out",
+                    extra={"symbol": symbol},
+                )
+            except Exception as exc:
+                logger.warning(
+                    "sse_upstream_iterator_close_failed",
+                    extra={"symbol": symbol, "error_type": type(exc).__name__},
+                )
 
     return StreamingResponse(
         events(),

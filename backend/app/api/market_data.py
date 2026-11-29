@@ -1,6 +1,6 @@
 """Read-only market discovery, history, streaming and feed observability endpoints."""
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from ipaddress import ip_address, ip_network
 from threading import Lock
 from typing import Any, cast
@@ -8,7 +8,7 @@ from typing import Any, cast
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from starlette.background import BackgroundTask
+from starlette.types import Receive, Scope, Send
 
 from app.core.config import Settings
 from app.domain.models import ContractCapability, FeedStatus, Instrument, Tick
@@ -26,9 +26,34 @@ MAX_CONCURRENT_SSE_CONNECTIONS_PER_CLIENT = 3
 
 
 class ClosingStreamingResponse(StreamingResponse):
-    """Close the async body iterator even when cancellation happens during ASGI send."""
+    """Close the body iterator and release its permit across the full ASGI lifecycle."""
 
-    async def stream_response(self, send: Any) -> None:
+    def __init__(
+        self,
+        content: Any,
+        *,
+        on_close: Callable[[], None],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(content, **kwargs)
+        self._on_close = on_close
+        self._permit_released = False
+
+    def _release_permit_once(self) -> None:
+        if not self._permit_released:
+            self._permit_released = True
+            self._on_close()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Starlette may raise ClientDisconnect before running BackgroundTask
+            # when ASGI send fails (spec 2.4+). Release synchronously here so
+            # cancellation and send errors cannot leak a limiter slot.
+            self._release_permit_once()
+
+    async def stream_response(self, send: Send) -> None:
         try:
             await super().stream_response(send)
         finally:
@@ -278,5 +303,5 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
-        background=BackgroundTask(limiter.release, client_id),
+        on_close=lambda: limiter.release(client_id),
     )

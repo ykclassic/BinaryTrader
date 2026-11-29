@@ -3,7 +3,7 @@ import logging
 from collections.abc import AsyncGenerator, AsyncIterator
 from ipaddress import ip_address, ip_network
 from threading import Lock
-from typing import cast
+from typing import Any, cast
 
 import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -23,6 +23,31 @@ SSE_UPSTREAM_CLOSE_TIMEOUT_SECONDS = 5.0
 # one caller from monopolizing that shared capacity.
 MAX_CONCURRENT_SSE_CONNECTIONS = 20
 MAX_CONCURRENT_SSE_CONNECTIONS_PER_CLIENT = 3
+
+
+class ClosingStreamingResponse(StreamingResponse):
+    """Close the async body iterator even when cancellation happens during ASGI send."""
+
+    async def stream_response(self, send: Any) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            close = getattr(self.body_iterator, "aclose", None)
+            if close is not None:
+                try:
+                    # StreamingResponse can be cancelled while awaiting ASGI send,
+                    # between async-generator yields. async-for does not guarantee
+                    # closing that suspended generator, so close it explicitly.
+                    with anyio.CancelScope(shield=True):
+                        with anyio.fail_after(SSE_UPSTREAM_CLOSE_TIMEOUT_SECONDS):
+                            await close()
+                except TimeoutError:
+                    logger.warning("sse_body_iterator_close_timed_out")
+                except Exception as exc:
+                    logger.warning(
+                        "sse_body_iterator_close_failed",
+                        extra={"error_type": type(exc).__name__},
+                    )
 
 
 class SSEConnectionLimiter:
@@ -245,7 +270,7 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
                     extra={"symbol": symbol, "error_type": type(exc).__name__},
                 )
 
-    return StreamingResponse(
+    return ClosingStreamingResponse(
         events(),
         media_type="text/event-stream",
         headers={

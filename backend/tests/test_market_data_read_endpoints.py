@@ -489,8 +489,9 @@ async def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quot
 
 @pytest.mark.asyncio
 async def test_sse_releases_permits_when_asgi_send_fails_on_disconnect() -> None:
-    from app.api.market_data import SSEConnectionLimiter
     from starlette.requests import ClientDisconnect
+
+    from app.api.market_data import SSEConnectionLimiter
 
     closed = asyncio.Event()
 

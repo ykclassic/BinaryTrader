@@ -84,11 +84,17 @@ def _client_identity(request: Request) -> str:
         return str(peer)
     parts = [part.strip() for part in forwarded.split(",")]
     if not parts or len(parts) > 16:
-        return str(peer)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_FORWARDED_CLIENT_CHAIN"},
+        )
     try:
         chain = [ip_address(part) for part in parts]
-    except ValueError:
-        return str(peer)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVALID_FORWARDED_CLIENT_CHAIN"},
+        ) from exc
 
     chain.append(peer)
     while len(chain) > 1 and any(chain[-1] in network for network in trusted):

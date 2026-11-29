@@ -1,5 +1,6 @@
 """Read-only market discovery, history, streaming and feed observability endpoints."""
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from ipaddress import ip_address, ip_network
 from threading import Lock
 from typing import cast
 
@@ -7,42 +8,92 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
+from app.core.config import Settings
 from app.domain.models import ContractCapability, FeedStatus, Instrument, Tick
 from app.services.market_data import MarketDataService
 
 router = APIRouter(prefix="/market", tags=["market-data"])
 
-# Per-process cap: bounds upstream subscriptions, response tasks and per-client buffers.
+# The global cap remains per application process; the per-client cap prevents
+# one caller from monopolizing that shared capacity.
 MAX_CONCURRENT_SSE_CONNECTIONS = 20
+MAX_CONCURRENT_SSE_CONNECTIONS_PER_CLIENT = 3
 
 
 class SSEConnectionLimiter:
-    """Thread-safe per-application limit for active SSE responses."""
+    """Thread-safe global and per-client limiter for active SSE responses."""
 
-    def __init__(self, limit: int = MAX_CONCURRENT_SSE_CONNECTIONS) -> None:
-        if limit < 1:
-            raise ValueError("SSE connection limit must be positive.")
+    def __init__(
+        self,
+        limit: int = MAX_CONCURRENT_SSE_CONNECTIONS,
+        per_client_limit: int = MAX_CONCURRENT_SSE_CONNECTIONS_PER_CLIENT,
+    ) -> None:
+        if limit < 1 or per_client_limit < 1:
+            raise ValueError("SSE connection limits must be positive.")
         self.limit = limit
+        self.per_client_limit = per_client_limit
         self._active = 0
+        self._active_by_client: dict[str, int] = {}
         self._lock = Lock()
 
-    def try_acquire(self) -> bool:
+    def try_acquire(self, client_id: str = "__default__") -> bool:
         with self._lock:
-            if self._active >= self.limit:
+            client_active = self._active_by_client.get(client_id, 0)
+            if self._active >= self.limit or client_active >= self.per_client_limit:
                 return False
             self._active += 1
+            self._active_by_client[client_id] = client_active + 1
             return True
 
-    def release(self) -> None:
+    def release(self, client_id: str = "__default__") -> None:
         with self._lock:
-            if self._active <= 0:
+            client_active = self._active_by_client.get(client_id, 0)
+            if client_active <= 0 or self._active <= 0:
                 raise RuntimeError("SSE connection limiter release without acquisition.")
             self._active -= 1
+            if client_active == 1:
+                self._active_by_client.pop(client_id)
+            else:
+                self._active_by_client[client_id] = client_active - 1
 
     @property
     def active(self) -> int:
         with self._lock:
             return self._active
+
+    def active_for(self, client_id: str) -> int:
+        with self._lock:
+            return self._active_by_client.get(client_id, 0)
+
+
+def _client_identity(request: Request) -> str:
+    """Use the direct peer unless it is an explicitly configured trusted proxy."""
+    peer_host = request.client.host if request.client is not None else ""
+    try:
+        peer = ip_address(peer_host)
+    except ValueError:
+        return "unknown"
+
+    settings = cast(Settings, request.app.state.settings)
+    trusted = tuple(ip_network(value, strict=False) for value in settings.trusted_proxy_hosts)
+    if not any(peer in network for network in trusted):
+        return str(peer)
+
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if not forwarded:
+        return str(peer)
+    parts = [part.strip() for part in forwarded.split(",")]
+    if not parts or len(parts) > 16:
+        return str(peer)
+    try:
+        chain = [ip_address(part) for part in parts]
+    except ValueError:
+        return str(peer)
+
+    chain.append(peer)
+    while len(chain) > 1 and any(chain[-1] in network for network in trusted):
+        chain.pop()
+    return str(chain[-1])
 
 
 def _sse_limiter(request: Request) -> SSEConnectionLimiter:
@@ -141,7 +192,8 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
     service = _service(request)
     await _require_active_instrument(service, symbol)
     limiter = _sse_limiter(request)
-    if not limiter.try_acquire():
+    client_id = _client_identity(request)
+    if not limiter.try_acquire(client_id):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={
@@ -152,14 +204,21 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
         )
 
     async def events() -> AsyncIterator[str]:
+        subscription = cast(
+            AsyncGenerator[Tick, None], service.adapter.subscribe_ticks(symbol)
+        )
         try:
-            async for tick in service.adapter.subscribe_ticks(symbol):
+            async for tick in subscription:
                 if not service.monitor.record_tick(tick):
                     continue
                 service.monitor.mark_stream_recovered()
                 yield f"event: tick\ndata: {tick.model_dump_json()}\n\n"
         except Exception:
             yield 'event: feed_error\ndata: {"code":"LIVE_FEED_UNAVAILABLE"}\n\n'
+        finally:
+            # Async-for does not guarantee closure of the nested generator on
+            # response cancellation; explicitly close it on client disconnect.
+            await subscription.aclose()
 
     return StreamingResponse(
         events(),
@@ -169,5 +228,5 @@ async def live_ticks(request: Request, symbol: str) -> StreamingResponse:
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
-        background=BackgroundTask(limiter.release),
+        background=BackgroundTask(limiter.release, client_id),
     )

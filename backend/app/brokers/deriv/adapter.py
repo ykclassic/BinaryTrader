@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, cast
 
+import anyio
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, WebSocketException
 
@@ -40,9 +41,11 @@ class DerivMarketDataAdapter:
         self,
         websocket_url: str = DEFAULT_PUBLIC_WS_URL,
         request_timeout_seconds: float = 12.0,
+        cleanup_timeout_seconds: float = 5.0,
     ) -> None:
         self._websocket_url = websocket_url
         self._request_timeout = request_timeout_seconds
+        self._cleanup_timeout = cleanup_timeout_seconds
         self._socket: ClientConnection | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
@@ -221,10 +224,14 @@ class DerivMarketDataAdapter:
                 and self._reader_task is not None
                 and not self._reader_task.done()
             ):
-                try:
-                    await self._request({"forget": subscription_id})
-                except BrokerAdapterError:
-                    logger.warning("deriv_subscription_cleanup_failed")
+                # Shield provider unsubscribe from Starlette's disconnect cancellation.
+                # The timeout bounds cleanup even if the provider stops responding.
+                with anyio.CancelScope(shield=True):
+                    try:
+                        with anyio.fail_after(self._cleanup_timeout):
+                            await self._request({"forget": subscription_id})
+                    except (BrokerAdapterError, TimeoutError):
+                        logger.warning("deriv_subscription_cleanup_failed")
 
     async def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
         await self.connect()

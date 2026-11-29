@@ -17,5 +17,7 @@ No capabilities are inferred across instruments. Null expiry values remain unver
 ## Configuration
 Set NEXT_PUBLIC_API_BASE_URL to the FastAPI origin and add the frontend origin to BT_ALLOWED_ORIGINS. Never place tokens or secrets in NEXT_PUBLIC variables.
 
+SSE admission is limited to 20 active connections per API process and 3 per client IP. Client identity uses the direct ASGI peer address by default; X-Forwarded-For is ignored unless the peer belongs to a configured BT_TRUSTED_PROXY_HOSTS IP/CIDR network. Set that variable as a JSON array, for example `BT_TRUSTED_PROXY_HOSTS='["10.0.0.0/8"]'`, only for proxy networks you operate. Run Uvicorn with `--no-proxy-headers` so Uvicorn does not rewrite the direct peer address before this application validates the forwarded chain. Without trusted proxies configured, do not rely on forwarded headers for client identity.
+
 ## Limitations
 The browser subscribes to one selected instrument at a time. Historical ticks are fetched on selection and not persisted by the frontend. This dashboard is not a signal generator or execution interface.

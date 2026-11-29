@@ -400,3 +400,77 @@ async def test_sse_releases_global_and_client_permits_after_client_disconnect() 
     assert released.is_set(), "SSE permits were not released"
     assert limiter.active == 0
     assert limiter.active_for("192.0.2.55") == 0
+
+
+def test_sse_client_identity_rejects_malformed_forwarded_chain() -> None:
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.api.market_data import _client_identity
+
+    app = create_app(
+        Settings(environment="test", trusted_proxy_hosts=("198.51.100.0/24",))
+    )
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", b"203.0.113.9, not-an-ip")],
+            "client": ("198.51.100.10", 1234),
+            "app": app,
+        }
+    )
+
+    with pytest.raises(HTTPException) as captured:
+        _client_identity(request)
+
+    assert captured.value.status_code == 400
+    assert captured.value.detail == {"code": "INVALID_FORWARDED_CLIENT_CHAIN"}
+
+
+def test_sse_client_identity_rejects_oversized_forwarded_chain() -> None:
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from app.api.market_data import _client_identity
+
+    app = create_app(
+        Settings(environment="test", trusted_proxy_hosts=("198.51.100.0/24",))
+    )
+    forwarded = ", ".join(f"203.0.113.{index % 255}" for index in range(17))
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", forwarded.encode())],
+            "client": ("198.51.100.10", 1234),
+            "app": app,
+        }
+    )
+
+    with pytest.raises(HTTPException) as captured:
+        _client_identity(request)
+
+    assert captured.value.status_code == 400
+    assert captured.value.detail == {"code": "INVALID_FORWARDED_CLIENT_CHAIN"}
+
+
+def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quota() -> None:
+    from app.api.market_data import SSEConnectionLimiter
+
+    app = create_app(
+        Settings(
+            environment="test",
+            trusted_proxy_hosts=("198.51.100.0/24",),
+        )
+    )
+    app.state.market_data_service = MarketDataService(ContractFixtureAdapter())
+    limiter = SSEConnectionLimiter(limit=20, per_client_limit=3)
+    app.state.sse_connection_limiter = limiter
+
+    response = TestClient(app).get(
+        "/api/v1/market/instruments/TEST_SYMBOL/stream",
+        headers={"X-Forwarded-For": "203.0.113.9, invalid"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "INVALID_FORWARDED_CLIENT_CHAIN"
+    assert limiter.active == 0

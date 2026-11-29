@@ -5,7 +5,7 @@ type Capability={provider:string;symbol:string;contract_type:string;expiry_secon
 type Tick={provider:string;symbol:string;quote:string;provider_timestamp:string;received_at:string;sequence:number|null};
 type Feed={provider:string;state:string;connected_at:string|null;last_message_at:string|null;last_valid_tick_at:string|null;reconnect_count:number;active_subscriptions:number;stale:boolean};
 const API=(process.env.NEXT_PUBLIC_API_BASE_URL??"http://localhost:8000").replace(/\/+$/,"");
-const API_PREFIX="/"+(process.env.NEXT_PUBLIC_API_PREFIX??"/api/v1").replace(/^\\/+|\\/+$/g,"");
+const API_PREFIX="/" +(process.env.NEXT_PUBLIC_API_PREFIX??"/api/v1").replace(/^\/+|\/+$/g,"");
 async function get<T>(path:string,signal?:AbortSignal):Promise<T>{const r=await fetch(API+API_PREFIX+path,{headers:{Accept:"application/json"},cache:"no-store",signal});if(!r.ok){const b=await r.json().catch(()=>null) as {detail?:{code?:string;message?:string}}|null;throw new Error(b?.detail?.message??b?.detail?.code??"API request failed ("+r.status+")");}return r.json() as Promise<T>;}
 const time=(v:string|null)=>{if(!v)return "Not observed";const d=new Date(v);return Number.isNaN(d.getTime())?"Invalid timestamp":d.toLocaleTimeString();};
 const market=(v:string|null)=>v?.trim()||"Unclassified";

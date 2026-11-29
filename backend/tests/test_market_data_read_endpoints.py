@@ -485,3 +485,81 @@ async def test_sse_route_rejects_malformed_forwarded_chain_before_acquiring_quot
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "INVALID_FORWARDED_CLIENT_CHAIN"
     assert limiter.active == 0
+
+
+@pytest.mark.asyncio
+async def test_sse_releases_permits_when_asgi_send_fails_on_disconnect() -> None:
+    from app.api.market_data import SSEConnectionLimiter
+    from starlette.requests import ClientDisconnect
+
+    closed = asyncio.Event()
+
+    class DisconnectAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                try:
+                    now = datetime(2026, 1, 1, tzinfo=UTC)
+                    yield Tick(
+                        provider="fixture",
+                        symbol=symbol,
+                        quote=Decimal("1.25"),
+                        provider_timestamp=now,
+                        received_at=now,
+                    )
+                    await asyncio.Event().wait()
+                finally:
+                    closed.set()
+
+            return stream()
+
+    class TrackingLimiter(SSEConnectionLimiter):
+        def __init__(self) -> None:
+            super().__init__(limit=20, per_client_limit=1)
+            self.release_calls = 0
+
+        def release(self, client_id: str = "__default__") -> None:
+            self.release_calls += 1
+            super().release(client_id)
+
+    app = create_app(Settings(environment="test"))
+    app.state.market_data_service = MarketDataService(DisconnectAdapter())
+    limiter = TrackingLimiter()
+    app.state.sse_connection_limiter = limiter
+    path = "/api/v1/market/instruments/TEST_SYMBOL/stream"
+    request_sent = False
+
+    async def receive() -> dict[str, object]:
+        nonlocal request_sent
+        if not request_sent:
+            request_sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await asyncio.Event().wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, object]) -> None:
+        if message.get("type") == "http.response.body" and message.get("body"):
+            raise OSError("simulated ASGI client disconnect")
+
+    scope: dict[str, object] = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"accept", b"text/event-stream")],
+        "client": ("192.0.2.56", 12345),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+
+    with pytest.raises(ClientDisconnect):
+        await asyncio.wait_for(app(scope, receive, send), timeout=2)
+
+    assert closed.is_set(), "upstream iterator was not closed after send failure"
+    assert limiter.release_calls == 1, "SSE permit must be released exactly once"
+    assert limiter.active == 0
+    assert limiter.active_for("192.0.2.56") == 0

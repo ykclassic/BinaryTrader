@@ -53,15 +53,16 @@ class MarketDataService:
         await self.adapter.close()
 
     async def list_instruments(self, refresh: bool = False) -> Sequence[Instrument]:
+        """Return the cached catalogue or refresh discovery without mutating feed state.
+
+        Instrument discovery is a control-plane operation. It may reconnect or
+        query provider metadata, but it does not prove that the live tick stream
+        is connecting, healthy, or degraded. FeedMonitor transitions are owned
+        by service startup and the live subscription lifecycle only.
+        """
         if refresh or not self._instruments:
-            self.monitor.mark_connecting()
-            try:
-                await self.adapter.connect()
-                self._instruments = tuple(await self.adapter.list_active_instruments())
-                self.monitor.mark_connected()
-            except Exception:
-                self.monitor.mark_degraded()
-                raise
+            await self.adapter.connect()
+            self._instruments = tuple(await self.adapter.list_active_instruments())
         return self._instruments
 
     async def get_feed_status(self) -> FeedStatus:

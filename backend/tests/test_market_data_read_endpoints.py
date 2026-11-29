@@ -555,13 +555,9 @@ async def test_sse_releases_permits_when_asgi_send_fails_on_disconnect() -> None
         "state": {},
     }
 
-    with pytest.raises(ExceptionGroup) as captured:
+    with pytest.raises(OSError, match="simulated ASGI client disconnect"):
         await asyncio.wait_for(app(scope, receive, send), timeout=2)
 
-    assert any(
-        isinstance(error, OSError)
-        for error in captured.value.exceptions
-    ), "ASGI send failure was not propagated"
     assert closed.is_set(), "upstream iterator was not closed after send failure"
     assert limiter.release_calls == 1, "SSE permit must be released exactly once"
     assert limiter.active == 0

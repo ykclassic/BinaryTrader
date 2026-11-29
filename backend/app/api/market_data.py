@@ -1,12 +1,11 @@
 """Read-only market discovery, history, streaming and feed observability endpoints."""
 import logging
-
-import anyio
 from collections.abc import AsyncGenerator, AsyncIterator
 from ipaddress import ip_address, ip_network
 from threading import Lock
 from typing import cast
 
+import anyio
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask

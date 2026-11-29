@@ -78,6 +78,6 @@ npm install
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_BASE_URL` to the FastAPI origin and include the frontend origin in backend `BT_ALLOWED_ORIGINS`. The browser calls only the FastAPI API; live ticks are proxied by the backend using SSE. No Deriv token or trading credential belongs in frontend configuration.
+Set `NEXT_PUBLIC_API_BASE_URL` to the FastAPI origin and `NEXT_PUBLIC_API_PREFIX` to the same path configured by backend `BT_API_PREFIX` (default `/api/v1`). The dashboard refreshes the provider-discovered instrument catalogue every five seconds so changes in instrument availability update the backend's active-symbol cache. Include the frontend origin in backend `BT_ALLOWED_ORIGINS`. The browser calls only the FastAPI API; live ticks are proxied by the backend using SSE. No Deriv token or trading credential belongs in frontend configuration.
 
 See [frontend dashboard/API behavior](docs/FRONTEND_MARKET_INTELLIGENCE.md).

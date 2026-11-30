@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS market_instruments (
     created_at          timestamptz NOT NULL DEFAULT now(),
     updated_at          timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT uq_market_instruments_source_symbol UNIQUE (source_id, provider_symbol),
+    -- Required as the referenced key for the provider-consistency FK below.
+    CONSTRAINT uq_market_instruments_id_source UNIQUE (id, source_id),
     CONSTRAINT ck_market_instruments_quote_precision
         CHECK (quote_precision IS NULL OR quote_precision BETWEEN 0 AND 18),
     CONSTRAINT ck_market_instruments_metadata_object
@@ -95,13 +97,19 @@ CREATE TABLE IF NOT EXISTS ingestion_checkpoints (
 CREATE TABLE IF NOT EXISTS data_quality_events (
     id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     source_id           bigint NOT NULL REFERENCES market_data_sources(id) ON DELETE RESTRICT,
-    instrument_id       bigint REFERENCES market_instruments(id) ON DELETE RESTRICT,
+    instrument_id       bigint,
     event_type          varchar(64) NOT NULL,
     severity            varchar(16) NOT NULL,
     observed_at         timestamptz NOT NULL DEFAULT now(),
     provider_event_at   timestamptz,
     received_at         timestamptz,
     details             jsonb NOT NULL DEFAULT '{}'::jsonb,
+    -- MATCH SIMPLE permits source-wide events with a NULL instrument_id.
+    -- When an instrument is supplied, it must belong to this exact source.
+    CONSTRAINT fk_data_quality_events_instrument_source
+        FOREIGN KEY (instrument_id, source_id)
+        REFERENCES market_instruments (id, source_id)
+        ON DELETE RESTRICT,
     CONSTRAINT ck_data_quality_events_severity
         CHECK (severity IN ('info', 'warning', 'error', 'critical')),
     CONSTRAINT ck_data_quality_events_details_object

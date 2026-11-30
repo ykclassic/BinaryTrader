@@ -79,6 +79,8 @@ class MarketDataService:
         if refresh or not self._instruments:
             await self.adapter.connect()
             self._instruments = tuple(await self.adapter.list_active_instruments())
+            if self.persistence is not None:
+                await self.persistence.upsert_instruments(self._instruments)
         return self._instruments
 
     async def get_feed_status(self) -> FeedStatus:

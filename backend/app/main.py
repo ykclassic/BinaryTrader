@@ -17,6 +17,10 @@ from app.brokers.deriv.adapter import DerivMarketDataAdapter
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.services.market_data import MarketDataService
+from app.services.postgres_market_data import (
+    PersistenceError,
+    PostgresMarketDataRepository,
+)
 
 logger = logging.getLogger("binarytrader.http")
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -73,32 +77,57 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         service = getattr(application.state, "market_data_service", None)
+        repository: PostgresMarketDataRepository | None = None
         owns_service = False
-        if service is None and resolved.market_data_enabled:
-            adapter = DerivMarketDataAdapter(
-                websocket_url=resolved.deriv_public_ws_url,
-            )
-            service = MarketDataService(
-                adapter=adapter,
-                stale_after_seconds=resolved.market_stale_after_seconds,
-                reconnect_initial_seconds=resolved.market_reconnect_initial_seconds,
-                reconnect_max_seconds=resolved.market_reconnect_max_seconds,
-            )
-            application.state.market_data_service = service
-            owns_service = True
-            try:
-                await service.start()
-                for symbol in resolved.market_watch_symbols:
-                    service.watch(symbol)
-            except Exception:
-                logger.warning("market_data_startup_degraded", exc_info=False)
-                service.monitor.mark_degraded()
         try:
+            if resolved.market_persistence_enabled:
+                if resolved.database_url is None:
+                    raise RuntimeError("BT_DATABASE_URL is required for market persistence.")
+                if service is not None:
+                    raise RuntimeError(
+                        "A preconfigured market-data service cannot be reused with persistence."
+                    )
+                repository = PostgresMarketDataRepository(
+                    resolved.database_url.get_secret_value(),
+                    min_pool_size=resolved.database_pool_min_size,
+                    max_pool_size=resolved.database_pool_max_size,
+                )
+                # Fail startup rather than advertise durable ingestion without a
+                # working database connection.
+                await repository.connect()
+                application.state.market_data_repository = repository
+
+            if service is None and resolved.market_data_enabled:
+                adapter = DerivMarketDataAdapter(
+                    websocket_url=resolved.deriv_public_ws_url,
+                )
+                service = MarketDataService(
+                    adapter=adapter,
+                    stale_after_seconds=resolved.market_stale_after_seconds,
+                    reconnect_initial_seconds=resolved.market_reconnect_initial_seconds,
+                    reconnect_max_seconds=resolved.market_reconnect_max_seconds,
+                    persistence=repository,
+                )
+                application.state.market_data_service = service
+                owns_service = True
+                try:
+                    await service.start()
+                    for symbol in resolved.market_watch_symbols:
+                        service.watch(symbol)
+                except PersistenceError:
+                    logger.error("market_data_persistence_startup_failed", exc_info=False)
+                    raise
+                except Exception:
+                    logger.warning("market_data_startup_degraded", exc_info=False)
+                    service.monitor.mark_degraded()
             yield
         finally:
             if owns_service and service is not None:
                 await service.close()
                 application.state.market_data_service = None
+            if repository is not None:
+                await repository.close()
+                application.state.market_data_repository = None
 
     app = FastAPI(
         title="BinaryTrader API",
@@ -111,6 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = resolved
+    app.state.market_data_repository = None
     app.add_middleware(
         RequestContextMiddleware,
         header_name=resolved.request_id_header,

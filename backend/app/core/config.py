@@ -3,7 +3,7 @@ from functools import lru_cache
 from ipaddress import ip_network
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DERIV_WS_URL = "wss://api.derivws.com/trading/v1/options/ws/public"
@@ -45,6 +45,27 @@ class Settings(BaseSettings):
     market_reconnect_initial_seconds: float = Field(default=1.0, gt=0, le=60)
     market_reconnect_max_seconds: float = Field(default=30.0, gt=0, le=300)
     market_watch_symbols: tuple[str, ...] = ()
+
+    # Persistence is opt-in. Never put this value in logs or frontend config.
+    database_url: SecretStr | None = None
+    market_persistence_enabled: bool = False
+    database_pool_min_size: int = Field(default=1, ge=1, le=5)
+    database_pool_max_size: int = Field(default=3, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def validate_persistence_configuration(self) -> "Settings":
+        if self.database_pool_max_size < self.database_pool_min_size:
+            raise ValueError("database_pool_max_size must be >= database_pool_min_size.")
+        if self.market_persistence_enabled:
+            if not self.market_data_enabled:
+                raise ValueError("Market persistence requires market data to be enabled.")
+            if self.database_url is None:
+                raise ValueError("BT_DATABASE_URL is required when persistence is enabled.")
+            if not self.market_watch_symbols:
+                raise ValueError(
+                    "At least one BT_MARKET_WATCH_SYMBOLS entry is required for persistence."
+                )
+        return self
 
 
 @lru_cache(maxsize=1)

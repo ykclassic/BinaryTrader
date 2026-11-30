@@ -1,15 +1,17 @@
 # BT-P2-001 — Historical market-data storage schema
 
-- Status: Implemented as a versioned PostgreSQL DDL migration; database not provisioned or modified.
+- Status: Migration applied and tested on the dedicated BinaryTrader Neon PostgreSQL database (2026-11-30). The original P2-001 PR was schema-only; the database was provisioned afterward.
 - Scope: schema design only. Runtime ingestion, ORM, migration runner, retention jobs and API persistence are later work packages.
 - Compatibility target: PostgreSQL 14+.
 - Migration: `backend/migrations/0001_historical_market_data.sql`.
 
 ## Infrastructure findings
 
-The current FastAPI service keeps market-data state in process memory. The repository has no database URL setting, ORM, migration framework or persistence package. Render currently hosts the API only. No Supabase project was identified as a dedicated BinaryTrader database. Existing projects belong to other workloads and are not implicitly reusable.
+The findings above describe the infrastructure at the time P2-001 was implemented: the FastAPI service was in-memory, Render hosted the API only, and no dedicated BinaryTrader database existed. Existing databases for other workloads were not reused.
 
-Therefore this milestone deliberately does not provision, connect to, or modify any database. The migration is an explicit artifact awaiting an approved target.
+The user subsequently selected Neon. A dedicated project named `BinaryTrader` was provisioned in `aws-eu-central-1` (Frankfurt), PostgreSQL 17, on the TechSolute Hub Free organization. Project ID: `autumn-scene-13541998`; default branch: `br-small-field-bg2jh7i9`; database: `binarytrader`. The branch logical-size limit is 1 GiB and the configured history-retention window is six hours. A manual snapshot named `BinaryTrader P2-001 schema applied - pre P2-002` was created after the migration.
+
+A separate `binarytrader_app` runtime role was created and its grants narrowed: it has no DELETE privileges, no access to `schema_migrations` or `data_quality_events`, and no superuser, role-creation, database-creation, replication or RLS-bypass privileges. It can access only the tables/sequences required for P2-002 persistence.
 
 ## Data model
 
@@ -26,7 +28,7 @@ Therefore this milestone deliberately does not provision, connect to, or modify 
 
 1. `provider_event_at` and `received_at` are separate UTC-aware PostgreSQL `timestamptz` columns. Never overwrite provider event time with local receive time.
 2. Quotes use `numeric(38,18)`, not binary floating point.
-3. Provider tick IDs are unique per instrument when present. A SHA-256 event fingerprint provides an optional idempotency key when the provider does not issue stable IDs. The ingestion layer must calculate canonical fingerprints consistently.
+3. Provider tick IDs are unique per instrument when present. The current P2-002 writer uses a SHA-256 fingerprint only when a provider sequence is available. When no stable sequence or tick ID exists, it leaves the fingerprint NULL to avoid falsely collapsing legitimate same-price/same-second observations.
 4. Provider sequence is nullable because not every source supplies one.
 5. Unknown currency, precision and market category remain NULL; no inferred defaults.
 6. Foreign keys use RESTRICT to prevent deleting referenced provenance or instruments.
@@ -44,12 +46,13 @@ Therefore this milestone deliberately does not provision, connect to, or modify 
 
 ## Migration application policy
 
-- Apply only to a newly approved, dedicated BinaryTrader PostgreSQL database.
-- Verify target project/service identity, region, plan, backup/export capability and connection mode before applying.
-- Use a restricted server-side connection string; never expose it as a `NEXT_PUBLIC_*` variable or commit it.
-- Apply through a migration runner or controlled `psql` session in a later persistence milestone. This migration file is not auto-executed by the current Render service.
-- Take and verify a backup before any later destructive migration.
-- The migration is transactional. PostgreSQL DDL here does not require optional extensions.
+- The migration has been applied to the dedicated Neon `binarytrader` database on the default `main` branch.
+- Migration testing was performed first on an isolated temporary Neon branch; the temporary branch was deleted after the test and the migration was then applied to `main`.
+- The database is PostgreSQL 17.12 and the migration uses native PostgreSQL features only.
+- A manual Neon snapshot exists after the migration. Neon branch history is configured for six-hour point-in-time recovery.
+- Runtime connections use the pooled Neon endpoint with `sslmode=require`; the P2-002 asyncpg repository enforces certificate and hostname verification. Direct endpoints remain required for migration and dump workflows.
+- The Render service must receive only the restricted `binarytrader_app` URL as a server-side secret. Never expose it as a `NEXT_PUBLIC_*` variable or commit it.
+- The migration remains versioned in the repository and is not auto-executed by Render.
 
 ## Explicitly out of scope
 
@@ -69,3 +72,17 @@ The persistence implementation must test:
 - a quality event cannot pair an instrument with a different provider source;
 - provider-wide quality events with a NULL instrument remain valid;
 - concurrent checkpoint updates cannot move ingestion progress backwards.
+
+
+## Database execution evidence (2026-11-30)
+
+Verified on the isolated migration branch before applying to the default branch:
+
+- All six expected tables were created and the `schema_migrations` ledger recorded `0001_bt_p2_001`.
+- A positive decimal quote with 18 fractional digits inserted and round-tripped without floating-point conversion.
+- Zero and `NaN` quotes were rejected by the finite-positive quote constraint.
+- A duplicate provider tick ID for the same instrument was rejected by its unique index.
+- A quality event that paired an instrument with a different provider source was rejected by the composite foreign key.
+- The migration was then applied to the dedicated default branch; all six tables and the migration ledger row were verified there.
+
+Not yet independently exercised: rerunning the migration, duplicate fingerprint behavior, timestamp round-trip assertions, bounded historical query plans, FK delete-restrict behavior, provider-wide NULL-instrument quality events, and concurrent checkpoint monotonicity.

@@ -68,3 +68,56 @@ def test_unhandled_route_exception_returns_generic_error() -> None:
     response = TestClient(app, raise_server_exceptions=False).get("/test-exception")
     assert response.status_code == 500
     assert "do not expose" not in response.text
+
+
+def test_enabled_persistence_initializes_and_closes_repository(monkeypatch) -> None:
+    from pydantic import SecretStr
+
+    import app.main as main_module
+
+    class FakeRepository:
+        def __init__(self) -> None:
+            self.connected = False
+            self.closed = False
+            self.instruments = ()
+
+        async def connect(self) -> None:
+            self.connected = True
+
+        async def close(self) -> None:
+            self.closed = True
+
+        async def upsert_instruments(self, instruments) -> None:
+            self.instruments = instruments
+
+        async def persist_tick(self, tick) -> bool:
+            return True
+
+    repository = FakeRepository()
+    monkeypatch.setattr(
+        main_module,
+        "PostgresMarketDataRepository",
+        lambda database_url, min_pool_size, max_pool_size: repository,
+    )
+    monkeypatch.setattr(
+        main_module, "DerivMarketDataAdapter", lambda websocket_url: ContractFixtureAdapter()
+    )
+    app = create_app(
+        Settings(
+            environment="test",
+            market_data_enabled=True,
+            market_persistence_enabled=True,
+            database_url=SecretStr(
+                "postgresql://app:secret@db.example/db?sslmode=require"
+            ),
+            market_watch_symbols=("TEST_SYMBOL",),
+        )
+    )
+
+    with TestClient(app):
+        assert repository.connected is True
+        assert app.state.market_data_repository is repository
+        assert repository.instruments[0].symbol == "TEST_SYMBOL"
+
+    assert repository.closed is True
+    assert app.state.market_data_repository is None

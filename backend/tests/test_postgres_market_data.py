@@ -214,3 +214,18 @@ async def test_repository_connect_failure_is_sanitized(monkeypatch) -> None:
     )
     with pytest.raises(PersistenceError, match="connection failed"):
         await repository.connect()
+
+
+@pytest.mark.asyncio
+async def test_tick_without_provider_sequence_is_not_fingerprint_deduplicated() -> None:
+    connection = FakeConnection()
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool(connection)
+    await repository.upsert_instruments((make_instrument(),))
+    tick = make_tick().model_copy(update={"sequence": None})
+    assert await repository.persist_tick(tick) is True
+    tick_insert = connection.fetch_calls[-1]
+    assert "INSERT INTO market_ticks" in tick_insert[0]
+    assert tick_insert[1][-1] is None

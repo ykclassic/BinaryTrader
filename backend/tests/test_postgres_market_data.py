@@ -1,8 +1,6 @@
 """PostgreSQL repository configuration and persistence contract tests."""
 from datetime import UTC, datetime
 from decimal import Decimal
-from types import SimpleNamespace
-
 import pytest
 
 from app.domain.models import Instrument, Tick
@@ -157,8 +155,9 @@ async def test_repository_connect_upserts_instruments_and_closes(monkeypatch) ->
     assert await repository.health_check() is True
     await repository.upsert_instruments((make_instrument(),))
     assert len(connection.fetch_calls) == 3
-    assert "market_data_sources" in connection.fetch_calls[1][0]
-    assert "market_instruments" in connection.fetch_calls[2][0]
+    assert "market_data_sources" in connection.fetch_calls[0][0]
+    assert "market_instruments" in connection.fetch_calls[1][0]
+    assert "market_ticks" in connection.fetch_calls[2][0]
 
     assert await repository.persist_tick(make_tick()) is True
     assert len(connection.execute_calls) == 1

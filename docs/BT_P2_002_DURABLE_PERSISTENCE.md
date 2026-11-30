@@ -15,6 +15,7 @@ Persist normalized provider-discovered instruments and configured live ticks in 
 - Each accepted live tick and its ingestion checkpoint are committed in one database transaction.
 - Tick fingerprints use provider sequence numbers when present. When no stable sequence exists, the fingerprint is NULL rather than risking false deduplication of legitimate same-price/same-second ticks.
 - Provider event time and local receive time remain separate.
+- Quotes are checked for finiteness and exact `numeric(38,18)` representability before insert; values are rejected rather than silently rounded.
 
 ## Configuration
 

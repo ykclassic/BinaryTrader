@@ -31,7 +31,8 @@ Therefore this milestone deliberately does not provision, connect to, or modify 
 5. Unknown currency, precision and market category remain NULL; no inferred defaults.
 6. Foreign keys use RESTRICT to prevent deleting referenced provenance or instruments.
 7. Provider-specific payload is retained as object-valued JSONB, separate from normalized columns.
-8. Quality state is explicit and constrained to known values; raw anomalies should additionally be recorded in `data_quality_events`.
+8. Quality events now enforce provider consistency: when `instrument_id` is present, the composite foreign key requires its `source_id` to match the instrument's provider. A NULL instrument remains valid for provider-wide events.
+9. Quality state is explicit and constrained to known values; raw anomalies should additionally be recorded in `data_quality_events`.
 
 ## Index and scale considerations
 
@@ -65,4 +66,6 @@ The persistence implementation must test:
 - unknown optional metadata remains NULL;
 - historical queries use bounded indexed scans;
 - FK RESTRICT behavior preserves provenance;
+- a quality event cannot pair an instrument with a different provider source;
+- provider-wide quality events with a NULL instrument remain valid;
 - concurrent checkpoint updates cannot move ingestion progress backwards.

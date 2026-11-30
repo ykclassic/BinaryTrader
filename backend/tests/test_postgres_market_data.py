@@ -145,6 +145,7 @@ async def test_repository_connect_upserts_instruments_and_closes(monkeypatch) ->
     async def fake_create_pool(**kwargs):
         assert kwargs["min_size"] == 1
         assert kwargs["max_size"] == 3
+        assert kwargs["statement_cache_size"] == 0
         assert kwargs["ssl"].check_hostname is True
         return pool
 

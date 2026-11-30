@@ -36,7 +36,7 @@ Persistence is opt-in. Enabling it without market data, a database URL, or at le
 
 ## Database access
 
-The runtime role is `binarytrader_app`, scoped to the `binarytrader` database and `public` schema. It can upsert source/instrument rows, insert/read ticks, and insert/update/read ingestion checkpoints. It has no DELETE privileges and no access to `schema_migrations` or `data_quality_events`. It is not the database owner or an administrative Neon role. Keep the owner connection string out of Render.
+The runtime role is `binarytrader_app`, scoped to the `binarytrader` database and `public` schema. It can upsert source/instrument rows, insert/read ticks, and insert/update/read ingestion checkpoints. It has no DELETE privileges, no schema CREATE privilege, and no access to `schema_migrations` or `data_quality_events`. Default privileges on future tables and sequences were also revoked, so later schema additions are not automatically exposed. It is not the database owner or an administrative Neon role. Keep the owner connection string out of Render.
 
 ## Operational boundaries
 

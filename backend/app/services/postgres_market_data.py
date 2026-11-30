@@ -68,6 +68,7 @@ class PostgresMarketDataRepository:
         """Open the pool and verify the database before feed ingestion starts."""
         if self._pool is not None:
             return
+        pool: asyncpg.Pool | None = None
         try:
             pool = await asyncpg.create_pool(
                 dsn=self._dsn,
@@ -79,6 +80,8 @@ class PostgresMarketDataRepository:
             )
             await pool.fetchval("SELECT 1")
         except Exception as exc:
+            if pool is not None:
+                await pool.close()
             logger.error(
                 "market_data_database_connect_failed",
                 extra={"error_type": type(exc).__name__},
@@ -222,15 +225,10 @@ class PostgresMarketDataRepository:
                                 EXCLUDED.last_provider_event_at
                             ),
                             last_provider_sequence = CASE
-                                WHEN EXCLUDED.last_provider_sequence IS NULL
-                                    THEN ingestion_checkpoints.last_provider_sequence
-                                ELSE GREATEST(
-                                    COALESCE(
-                                        ingestion_checkpoints.last_provider_sequence,
-                                        EXCLUDED.last_provider_sequence
-                                    ),
-                                    EXCLUDED.last_provider_sequence
-                                )
+                                WHEN EXCLUDED.last_provider_event_at >=
+                                     ingestion_checkpoints.last_provider_event_at
+                                    THEN EXCLUDED.last_provider_sequence
+                                ELSE ingestion_checkpoints.last_provider_sequence
                             END,
                             last_received_at = GREATEST(
                                 COALESCE(

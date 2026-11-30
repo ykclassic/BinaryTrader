@@ -2,7 +2,7 @@
 
 - Phase: 1 of 10
 - Name: Foundation and broker integration
-- Status: In progress — backend read-only data path live-validated; BT-P1-003 dashboard implemented pending CI and integration verification
+- Status: **Accepted** — Phase 1 functional scope accepted on 2026-11-29; see `docs/PHASE_1_ACCEPTANCE_REPORT.md` for evidence and limitations
 - Repository: ykclassic/BinaryTrader
 - Broker: Deriv public market-data API
 - Execution: Disabled; no demo or real orders
@@ -153,11 +153,11 @@ Acceptance:
 | BT-P1-004 | Complete | Provider-neutral models/protocol, reusable adapter fixture tests and normalized broker errors. |
 | BT-P1-005 | Implemented; live-validated | Public Deriv WebSocket live validation discovered 95 active instruments and successfully retrieved contract metadata, historical ticks and live ticks for three selected instruments. |
 | BT-P1-006 | Implemented; selected scenarios live-validated | Live test observed approximately 1-second tick cadence, controlled reconnect/resubscription and stale-feed detection. It did not test an uncontrolled network partition or long-term reliability. |
-| BT-P1-007 | API/UI implementation in progress | Added read-only per-instrument contracts/history endpoints and SSE tick proxy; BT-P1-003 dashboard consumes broker-neutral API contracts. Awaiting CI and browser/API integration verification. |
-| BT-P1-008 | Backend CI established; frontend CI added in this PR | Backend CI evidence is recorded below. Frontend lint, typecheck and production build workflow is added; result pending. |
+| BT-P1-007 | Complete | Read-only API and dashboard integration verified; see `docs/PHASE_1_ACCEPTANCE_REPORT.md`. |
+| BT-P1-008 | Complete | Backend and frontend CI passed; production deployment and integration evidence recorded in `docs/PHASE_1_ACCEPTANCE_REPORT.md`. |
 
 
-### BT-P1-003 frontend implementation (2026-11-29)
+### BT-P1-003 frontend implementation (2026-11-29) — accepted
 
 - Dashboard: `frontend/` — Next.js App Router and strict TypeScript.
 - Read-only views: market overview, grouped/searchable instrument explorer, SSE live monitor, per-symbol capabilities, historical ticks and system health.
@@ -165,7 +165,7 @@ Acceptance:
 - No browser-to-Deriv connection, broker credential storage, account authorization, proposal or order operation.
 - UI hides the selected quote unless the stream is live and the normalized feed status is fresh.
 - Null expiry fields remain explicitly unverified.
-- Frontend CI: `.github/workflows/frontend-ci.yml` (lint, typecheck, production build); execution evidence pending.
+- Frontend CI: `.github/workflows/frontend-ci.yml` (lint, typecheck, production build); passed.
 
 ### Live Deriv validation evidence (2026-11-29)
 
@@ -205,7 +205,7 @@ Acceptance:
 - Median/p95 receive latency.
 - Deployment on a persistent worker host.
 
-These are not inferred from mocked tests. Keep them marked **not measured** until a controlled integration run records provider responses and timestamps.
+These statements describe the pre-acceptance snapshot and are superseded by the later evidence in `docs/PHASE_1_ACCEPTANCE_REPORT.md`. Do not use this historical snapshot as the current project status.
 
 ## 4. Implementation order
 
@@ -240,7 +240,7 @@ Validate backend contracts before building the UI around them.
 
 ## 6. Definition of done
 
-Phase 1 is complete only when:
+Phase 1 was accepted on 2026-11-29 when all criteria below were evidenced in `docs/PHASE_1_ACCEPTANCE_REPORT.md`:
 1. A clean clone can be installed and run using the documentation.
 2. Backend and frontend CI checks pass.
 3. Deriv public endpoint discovery works with a recorded test procedure.

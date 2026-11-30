@@ -246,3 +246,98 @@ async def test_tick_quote_must_fit_numeric_38_18_without_rounding() -> None:
     )
     with pytest.raises(PersistenceError, match="numeric\\(38,18\\)"):
         await repository.persist_tick(excessive_precision)
+
+
+def test_repository_rejects_nonpositive_command_timeout() -> None:
+    with pytest.raises(ValueError, match="timeout"):
+        PostgresMarketDataRepository(
+            "postgresql://app:secret@db.example/db?sslmode=require",
+            command_timeout_seconds=0,
+        )
+
+
+@pytest.mark.asyncio
+async def test_repository_connect_is_idempotent(monkeypatch) -> None:
+    import app.services.postgres_market_data as module
+
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    pool = FakePool()
+    repository._pool = pool
+
+    async def unexpected_create_pool(**kwargs):
+        raise AssertionError("connect must not create a second pool")
+
+    monkeypatch.setattr(module.asyncpg, "create_pool", unexpected_create_pool)
+    await repository.connect()
+    assert repository._pool is pool
+
+
+@pytest.mark.asyncio
+async def test_repository_health_check_failure_returns_false() -> None:
+    class BrokenPool(FakePool):
+        async def fetchval(self, query: str):
+            raise OSError("database offline")
+
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = BrokenPool()
+    assert await repository.health_check() is False
+
+
+@pytest.mark.asyncio
+async def test_repository_closes_cleanly_without_open_pool() -> None:
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    await repository.close()
+    assert await repository.health_check() is False
+
+
+@pytest.mark.asyncio
+async def test_repository_requires_connection_before_tick_write() -> None:
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    with pytest.raises(PersistenceError, match="not connected"):
+        await repository.persist_tick(make_tick())
+
+
+@pytest.mark.asyncio
+async def test_repository_closes_pool_when_initial_health_check_fails(monkeypatch) -> None:
+    import app.services.postgres_market_data as module
+
+    class BrokenPool(FakePool):
+        async def fetchval(self, query: str):
+            raise OSError("database health check failed")
+
+    pool = BrokenPool()
+
+    async def fake_create_pool(**kwargs):
+        return pool
+
+    monkeypatch.setattr(module.asyncpg, "create_pool", fake_create_pool)
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    with pytest.raises(PersistenceError, match="connection failed"):
+        await repository.connect()
+    assert pool.closed is True
+
+
+@pytest.mark.asyncio
+async def test_repository_wraps_instrument_upsert_failure() -> None:
+    class BrokenConnection(FakeConnection):
+        async def fetchval(self, query: str, *args: object):
+            if "market_data_sources" in query:
+                raise RuntimeError("database write failed")
+            return await super().fetchval(query, *args)
+
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool(BrokenConnection())
+    with pytest.raises(PersistenceError, match="metadata could not be persisted"):
+        await repository.upsert_instruments((make_instrument(),))

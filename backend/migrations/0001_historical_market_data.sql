@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS market_ticks (
     event_fingerprint       char(64),
     quality_status          varchar(24) NOT NULL DEFAULT 'valid',
     created_at              timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT ck_market_ticks_quote_nonnegative CHECK (quote >= 0),
+    CONSTRAINT ck_market_ticks_quote_finite_positive
+        CHECK (quote > 0 AND quote < 'Infinity'::numeric),
     CONSTRAINT ck_market_ticks_quality_status
         CHECK (quality_status IN ('valid', 'late', 'out_of_order', 'suspect')),
     CONSTRAINT ck_market_ticks_fingerprint

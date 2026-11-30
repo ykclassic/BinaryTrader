@@ -6,7 +6,7 @@ from typing import Protocol
 
 from app.brokers.base.protocols import MarketDataAdapter
 from app.domain.errors import BrokerAdapterError
-from app.domain.models import FeedStatus, Instrument
+from app.domain.models import FeedStatus, Instrument, Tick
 from app.services.feed_monitor import FeedMonitor
 from app.services.postgres_market_data import PersistenceError
 
@@ -19,7 +19,7 @@ class MarketDataPersistence(Protocol):
     async def upsert_instruments(self, instruments: tuple[Instrument, ...]) -> None:
         ...
 
-    async def persist_tick(self, tick: object) -> bool:
+    async def persist_tick(self, tick: Tick) -> bool:
         ...
 
 

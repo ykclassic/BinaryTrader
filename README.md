@@ -19,6 +19,7 @@ BinaryTrader supports three user-selectable modes: signal-only, human-in-the-loo
 - [Technical specification](docs/TECHNICAL_SPECIFICATION.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Phase 1 implementation plan](docs/PHASE_1_PLAN.md)
+- [P2-001 historical storage schema](docs/BT_P2_001_STORAGE_SCHEMA.md)
 
 ## Current backend
 

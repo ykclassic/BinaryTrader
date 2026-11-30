@@ -6,7 +6,7 @@ import logging
 import ssl
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import asyncpg
+import asyncpg  # type: ignore[import-untyped]
 
 from app.domain.models import Instrument, Tick
 
@@ -104,7 +104,8 @@ class PostgresMarketDataRepository:
         if pool is None:
             return False
         try:
-            return await pool.fetchval("SELECT 1") == 1
+            result: object = await pool.fetchval("SELECT 1")
+            return result == 1
         except Exception as exc:
             logger.warning(
                 "market_data_database_health_check_failed",
@@ -177,6 +178,8 @@ class PostgresMarketDataRepository:
         if not tick.quote.is_finite() or tick.quote <= 0:
             raise PersistenceError("Tick quote must be finite and positive.")
         _, quote_digits, quote_exponent = tick.quote.as_tuple()
+        if not isinstance(quote_exponent, int):
+            raise PersistenceError("Tick quote has an invalid decimal exponent.")
         significant_digits = list(quote_digits)
         while significant_digits and significant_digits[-1] == 0:
             significant_digits.pop()

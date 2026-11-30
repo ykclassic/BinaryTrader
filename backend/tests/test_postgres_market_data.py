@@ -232,3 +232,17 @@ async def test_tick_without_provider_sequence_is_not_fingerprint_deduplicated() 
     tick_insert = connection.fetch_calls[-1]
     assert "INSERT INTO market_ticks" in tick_insert[0]
     assert tick_insert[1][-1] is None
+
+
+@pytest.mark.asyncio
+async def test_tick_quote_must_fit_numeric_38_18_without_rounding() -> None:
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool()
+    await repository.upsert_instruments((make_instrument(),))
+    excessive_precision = make_tick().model_copy(
+        update={"quote": Decimal("1.0000000000000000001")}
+    )
+    with pytest.raises(PersistenceError, match="numeric\\(38,18\\)"):
+        await repository.persist_tick(excessive_precision)

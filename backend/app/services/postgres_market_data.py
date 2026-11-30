@@ -75,6 +75,9 @@ class PostgresMarketDataRepository:
                 min_size=self._min_pool_size,
                 max_size=self._max_pool_size,
                 command_timeout=self._command_timeout,
+                # Neon pooled endpoints use PgBouncer transaction pooling.
+                # Disable asyncpg's prepared-statement cache for compatibility.
+                statement_cache_size=0,
                 ssl=self._ssl_context,
                 server_settings={"application_name": "binarytrader-market-data"},
             )

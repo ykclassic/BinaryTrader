@@ -80,7 +80,11 @@ class MarketDataService:
             await self.adapter.connect()
             self._instruments = tuple(await self.adapter.list_active_instruments())
             if self.persistence is not None:
-                await self.persistence.upsert_instruments(self._instruments)
+                try:
+                    await self.persistence.upsert_instruments(self._instruments)
+                except PersistenceError:
+                    self.monitor.mark_degraded()
+                    raise
         return self._instruments
 
     async def get_feed_status(self) -> FeedStatus:

@@ -229,8 +229,9 @@ class PostgresMarketDataRepository:
                                 EXCLUDED.last_provider_event_at
                             ),
                             last_provider_sequence = CASE
-                                WHEN EXCLUDED.last_provider_event_at >=
-                                     ingestion_checkpoints.last_provider_event_at
+                                WHEN ingestion_checkpoints.last_provider_event_at IS NULL
+                                     OR EXCLUDED.last_provider_event_at >=
+                                        ingestion_checkpoints.last_provider_event_at
                                     THEN EXCLUDED.last_provider_sequence
                                 ELSE ingestion_checkpoints.last_provider_sequence
                             END,

@@ -7,9 +7,9 @@ Persist normalized provider-discovered instruments and configured live ticks in 
 ## Architecture
 
 - `PostgresMarketDataRepository` owns a small asynchronous `asyncpg` pool.
-- The repository accepts only PostgreSQL URLs with TLS enabled and uses a certificate-verifying SSL context. Connection strings are never logged.
+- The repository accepts only PostgreSQL URLs with TLS enabled and uses a certificate-verifying SSL context with hostname validation. It removes the Neon `channel_binding` URI option because TLS is configured through the driver's SSL context. Connection strings are never logged.
 - Runtime connections use Neon's pooled endpoint. Migration and dump operations must use a direct endpoint.
-- Pool defaults are one minimum and three maximum connections.
+- Pool defaults are one minimum and three maximum connections. The asyncpg prepared-statement cache is disabled for compatibility with Neon's PgBouncer transaction pooler.
 - On startup, the API connects to PostgreSQL, discovers active instruments, and upserts provider and instrument metadata.
 - Only symbols explicitly configured in `BT_MARKET_WATCH_SYMBOLS` are subscribed for persistence.
 - Each accepted live tick and its ingestion checkpoint are committed in one database transaction.

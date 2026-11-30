@@ -248,9 +248,15 @@ class PostgresMarketDataRepository:
                             ),
                             last_provider_sequence = CASE
                                 WHEN ingestion_checkpoints.last_provider_event_at IS NULL
-                                     OR EXCLUDED.last_provider_event_at >=
+                                     OR EXCLUDED.last_provider_event_at >
                                         ingestion_checkpoints.last_provider_event_at
                                     THEN EXCLUDED.last_provider_sequence
+                                WHEN EXCLUDED.last_provider_event_at =
+                                     ingestion_checkpoints.last_provider_event_at
+                                    THEN GREATEST(
+                                        ingestion_checkpoints.last_provider_sequence,
+                                        EXCLUDED.last_provider_sequence
+                                    )
                                 ELSE ingestion_checkpoints.last_provider_sequence
                             END,
                             last_received_at = GREATEST(

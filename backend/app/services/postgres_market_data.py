@@ -174,6 +174,18 @@ class PostgresMarketDataRepository:
     async def persist_tick(self, tick: Tick) -> bool:
         """Insert one normalized tick idempotently and advance its durable cursor."""
         pool = self._require_pool()
+        if not tick.quote.is_finite() or tick.quote <= 0:
+            raise PersistenceError("Tick quote must be finite and positive.")
+        _, quote_digits, quote_exponent = tick.quote.as_tuple()
+        significant_digits = list(quote_digits)
+        while significant_digits and significant_digits[-1] == 0:
+            significant_digits.pop()
+            quote_exponent += 1
+        integer_digits = max(len(significant_digits) + quote_exponent, 0)
+        fractional_digits = max(-quote_exponent, 0)
+        if integer_digits > 20 or fractional_digits > 18:
+            raise PersistenceError("Tick quote exceeds PostgreSQL numeric(38,18) precision.")
+
         key = (tick.provider.lower(), tick.symbol)
         instrument_id = self._instrument_ids.get(key)
         if instrument_id is None:

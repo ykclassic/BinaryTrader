@@ -71,8 +71,9 @@ def test_unhandled_route_exception_returns_generic_error() -> None:
 
 
 def test_enabled_persistence_initializes_and_closes_repository(monkeypatch) -> None:
-    import app.main as main_module
     from pydantic import SecretStr
+
+    import app.main as main_module
 
     class FakeRepository:
         def __init__(self) -> None:

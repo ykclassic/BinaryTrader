@@ -183,10 +183,6 @@ async def test_watch_task_cancellation_propagates_cleanly() -> None:
 
 @pytest.mark.asyncio
 async def test_market_service_persists_discovered_instruments_and_live_ticks() -> None:
-    from app.services.postgres_market_data import PersistenceError
-
-    del PersistenceError
-
     class RecordingPersistence:
         def __init__(self) -> None:
             self.instruments = ()
@@ -261,4 +257,26 @@ async def test_market_service_stops_watch_when_durable_tick_write_fails() -> Non
     service.watch("TEST_SYMBOL")
     await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
     assert service.monitor.state.value == "degraded"
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_refresh_persists_new_instrument_catalogue() -> None:
+    class RecordingPersistence:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def upsert_instruments(self, instruments: tuple[Instrument, ...]) -> None:
+            self.calls += 1
+
+        async def persist_tick(self, tick: Tick) -> bool:
+            del tick
+            return True
+
+    persistence = RecordingPersistence()
+    service = MarketDataService(ContractFixtureAdapter(), persistence=persistence)
+    await service.start()
+    assert persistence.calls == 1
+    await service.list_instruments(refresh=True)
+    assert persistence.calls == 2
     await service.close()

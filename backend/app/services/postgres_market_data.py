@@ -176,16 +176,20 @@ class PostgresMarketDataRepository:
         if instrument_id is None:
             raise PersistenceError("Tick references an instrument not persisted at startup.")
 
-        fingerprint_payload = "\0".join(
-            (
-                key[0],
-                tick.symbol,
-                tick.provider_timestamp.isoformat(),
-                format(tick.quote, "f"),
-                "" if tick.sequence is None else str(tick.sequence),
+        # Without a provider sequence or stable tick ID, identical quote/time
+        # pairs may be legitimate separate ticks. Do not falsely deduplicate them.
+        fingerprint: str | None = None
+        if tick.sequence is not None:
+            fingerprint_payload = "\0".join(
+                (
+                    key[0],
+                    tick.symbol,
+                    tick.provider_timestamp.isoformat(),
+                    format(tick.quote, "f"),
+                    str(tick.sequence),
+                )
             )
-        )
-        fingerprint = hashlib.sha256(fingerprint_payload.encode("utf-8")).hexdigest()
+            fingerprint = hashlib.sha256(fingerprint_payload.encode("utf-8")).hexdigest()
 
         try:
             async with pool.acquire() as connection:

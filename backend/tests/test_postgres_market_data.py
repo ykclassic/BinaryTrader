@@ -341,3 +341,20 @@ async def test_repository_wraps_instrument_upsert_failure() -> None:
     repository._pool = FakePool(BrokenConnection())
     with pytest.raises(PersistenceError, match="metadata could not be persisted"):
         await repository.upsert_instruments((make_instrument(),))
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_sequence_is_monotonic_for_equal_event_timestamps() -> None:
+    connection = FakeConnection()
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool(connection)
+    await repository.upsert_instruments((make_instrument(),))
+    assert await repository.persist_tick(make_tick()) is True
+
+    checkpoint_sql = connection.execute_calls[-1][0]
+    assert "EXCLUDED.last_provider_event_at >" in checkpoint_sql
+    assert "EXCLUDED.last_provider_event_at =" in checkpoint_sql
+    assert "GREATEST(" in checkpoint_sql
+    assert "ingestion_checkpoints.last_provider_sequence" in checkpoint_sql

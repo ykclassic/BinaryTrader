@@ -2,13 +2,25 @@
 import asyncio
 import logging
 from collections.abc import Sequence
+from typing import Protocol
 
 from app.brokers.base.protocols import MarketDataAdapter
 from app.domain.errors import BrokerAdapterError
 from app.domain.models import FeedStatus, Instrument
 from app.services.feed_monitor import FeedMonitor
+from app.services.postgres_market_data import PersistenceError
 
 logger = logging.getLogger(__name__)
+
+
+class MarketDataPersistence(Protocol):
+    """Minimal durable-storage contract used by the market-data service."""
+
+    async def upsert_instruments(self, instruments: tuple[Instrument, ...]) -> None:
+        ...
+
+    async def persist_tick(self, tick: object) -> bool:
+        ...
 
 
 class MarketDataService:
@@ -20,6 +32,7 @@ class MarketDataService:
         stale_after_seconds: float = 3.0,
         reconnect_initial_seconds: float = 1.0,
         reconnect_max_seconds: float = 30.0,
+        persistence: MarketDataPersistence | None = None,
     ) -> None:
         if reconnect_initial_seconds <= 0 or reconnect_max_seconds < reconnect_initial_seconds:
             raise ValueError("Reconnect backoff bounds are invalid.")
@@ -27,6 +40,7 @@ class MarketDataService:
         self.monitor = FeedMonitor(adapter.metadata.provider, stale_after_seconds)
         self.reconnect_initial = reconnect_initial_seconds
         self.reconnect_max = reconnect_max_seconds
+        self.persistence = persistence
         self._instruments: tuple[Instrument, ...] = ()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
@@ -38,6 +52,8 @@ class MarketDataService:
             await self.adapter.connect()
             self.monitor.mark_connected()
             self._instruments = tuple(await self.adapter.list_active_instruments())
+            if self.persistence is not None:
+                await self.persistence.upsert_instruments(self._instruments)
         except Exception:
             self.monitor.mark_degraded()
             raise
@@ -106,6 +122,17 @@ class MarketDataService:
                 self.monitor.mark_subscribed(len(self._tasks))
                 async for tick in self.adapter.subscribe_ticks(symbol):
                     if self.monitor.record_tick(tick):
+                        if self.persistence is not None:
+                            try:
+                                await self.persistence.persist_tick(tick)
+                            except PersistenceError:
+                                self.monitor.mark_degraded()
+                                logger.error(
+                                    "market_tick_persistence_stopped",
+                                    extra={"symbol": symbol},
+                                    exc_info=False,
+                                )
+                                return
                         delay = self.reconnect_initial
                 if self._stopping:
                     return

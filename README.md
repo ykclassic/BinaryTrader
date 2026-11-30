@@ -20,6 +20,8 @@ BinaryTrader supports three user-selectable modes: signal-only, human-in-the-loo
 - [Architecture](docs/ARCHITECTURE.md)
 - [Phase 1 implementation plan](docs/PHASE_1_PLAN.md)
 - [P2-001 historical storage schema](docs/BT_P2_001_STORAGE_SCHEMA.md)
+- [P2-002 durable market-data persistence](docs/BT_P2_002_DURABLE_PERSISTENCE.md)
+- [P2-001 historical storage schema](docs/BT_P2_001_STORAGE_SCHEMA.md)
 
 ## Current backend
 
@@ -53,7 +55,7 @@ Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/
 - Frontend: Next.js + TypeScript read-only Market Intelligence Dashboard (`frontend/`)
 - Backend: Python + FastAPI
 - Streaming: asynchronous public WebSocket client in the API process; a standalone persistent worker is not yet implemented
-- Persistence: PostgreSQL when durable state is introduced
+- Persistence: dedicated Neon PostgreSQL for opt-in durable instrument/tick ingestion (P2-002); only explicitly configured watch symbols are persisted
 - Cache/coordination: Redis only where justified
 - Tests: pytest, provider-neutral adapter contract tests
 - CI: GitHub Actions backend lint/type-check/tests and frontend lint/typecheck/production build

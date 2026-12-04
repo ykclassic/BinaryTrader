@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
 from app.brokers.deriv.adapter import DerivMarketDataAdapter
 from app.core.config import Settings
@@ -39,28 +40,34 @@ async def run(duration_seconds: int) -> None:
     try:
         await repository.connect()
         await service.start()
-        service.watch("1HZ100V")
+        watch_task = service.watch("1HZ100V")
         logging.getLogger(__name__).info(
             "scheduled_market_ingestion_started",
             extra={"symbol": "1HZ100V", "duration_seconds": duration_seconds},
         )
         for _ in range(duration_seconds):
             await asyncio.sleep(1)
-            task = service._tasks.get("1HZ100V")
-            if task is None or task.done():
+            if watch_task.done():
                 raise RuntimeError("Scheduled market-data watch stopped before its time limit.")
-        if service.monitor.last_valid_tick_at is None:
+        last_tick_at = service.monitor.last_valid_tick_at
+        if last_tick_at is None:
             raise RuntimeError("No valid market tick was received during the scheduled window.")
+        if datetime.now(UTC) - last_tick_at > timedelta(
+            seconds=settings.market_stale_after_seconds
+        ):
+            raise RuntimeError("The latest scheduled-window tick is stale.")
         logging.getLogger(__name__).info(
             "scheduled_market_ingestion_completed",
             extra={
                 "symbol": "1HZ100V",
-                "last_tick_received_at": service.monitor.last_valid_tick_at.isoformat(),
+                "last_tick_received_at": last_tick_at.isoformat(),
             },
         )
     finally:
-        await service.close()
-        await repository.close()
+        try:
+            await service.close()
+        finally:
+            await repository.close()
 
 
 def main() -> None:

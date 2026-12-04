@@ -442,3 +442,24 @@ async def test_adapter_close_cancels_application_heartbeat(fake_socket: FakeWebS
     await adapter.close()
     assert heartbeat_task.done()
     assert heartbeat_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_background_heartbeat_sends_ping_and_is_cancelled_on_close(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter()
+    await adapter.connect()
+    adapter._heartbeat_interval = 0.001
+    await asyncio.wait_for(
+        _wait_for_ping(fake_socket),
+        timeout=1,
+    )
+    heartbeat_task = adapter._heartbeat_task
+    await adapter.close()
+    assert heartbeat_task is not None and heartbeat_task.cancelled()
+
+
+async def _wait_for_ping(fake_socket: FakeWebSocket) -> None:
+    while not any(request.get("ping") == 1 for request in fake_socket.sent):
+        await asyncio.sleep(0.001)

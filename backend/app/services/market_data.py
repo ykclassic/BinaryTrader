@@ -114,17 +114,17 @@ class MarketDataService:
             }
         )
 
-    def watch(self, symbol: str) -> None:
+    def watch(self, symbol: str) -> asyncio.Task[None]:
         if not self._instruments:
             raise RuntimeError("Discover active instruments before starting a feed watch.")
         if not any(item.symbol == symbol and item.is_active for item in self._instruments):
             raise ValueError("Only provider-discovered active instruments can be watched.")
         if symbol in self._tasks and not self._tasks[symbol].done():
-            return
+            return self._tasks[symbol]
         self._stopping = False
-        self._tasks[symbol] = asyncio.create_task(
-            self._watch_loop(symbol), name=f"market-feed-{symbol}"
-        )
+        task = asyncio.create_task(self._watch_loop(symbol), name=f"market-feed-{symbol}")
+        self._tasks[symbol] = task
+        return task
 
     async def _watch_loop(self, symbol: str) -> None:
         delay = self.reconnect_initial

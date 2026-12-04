@@ -163,7 +163,8 @@ class MarketDataService:
                     )
                     return
                 self.monitor.mark_reconnecting()
-                if connected_at and time.monotonic() - connected_at >= self.reconnect_stable_seconds:
+                connection_duration = time.monotonic() - connected_at if connected_at else 0.0
+                if connection_duration >= self.reconnect_stable_seconds:
                     delay = self.reconnect_initial
                 retry_delay = min(self.reconnect_max, delay * random.uniform(0.8, 1.2))
                 logger.warning(

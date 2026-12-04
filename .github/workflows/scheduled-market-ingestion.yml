@@ -1,0 +1,47 @@
+name: Scheduled Bounded Market Ingestion
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-market-ingestion
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    name: Ingest one Deriv instrument (bounded, read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PYTHONUNBUFFERED: "1"
+      BT_ENVIRONMENT: production
+      BT_MARKET_DATA_ENABLED: "true"
+      BT_MARKET_PERSISTENCE_ENABLED: "true"
+      BT_MARKET_WATCH_SYMBOLS: '["1HZ100V"]'
+      BT_DATABASE_URL: ${{ secrets.BT_DATABASE_URL }}
+      BT_DATABASE_POOL_MIN_SIZE: "1"
+      BT_DATABASE_POOL_MAX_SIZE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock
+      - name: Install locked backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install --no-deps -e .
+      - name: Run five-minute bounded ingestion
+        run: python scripts/run_scheduled_ingestion.py --duration-seconds 300

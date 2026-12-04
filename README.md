@@ -53,8 +53,8 @@ Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/
 
 - Frontend: Next.js + TypeScript read-only Market Intelligence Dashboard (`frontend/`)
 - Backend: Python + FastAPI
-- Streaming: asynchronous public WebSocket client in the API process; a standalone persistent worker is not yet implemented
-- Persistence: dedicated Neon PostgreSQL for opt-in durable instrument/tick ingestion (P2-002); only explicitly configured watch symbols are persisted
+- Streaming: asynchronous public WebSocket client with Deriv application heartbeat; durable ingestion can run in bounded six-hour GitHub Actions windows (one symbol, five minutes per run)
+- Persistence: dedicated Neon PostgreSQL for opt-in durable instrument/tick ingestion (P2-002); the free-resource scheduled pilot is restricted to `1HZ100V`, runs for five minutes every six hours, and does not backfill gaps
 - Cache/coordination: Redis only where justified
 - Tests: pytest, provider-neutral adapter contract tests
 - CI: GitHub Actions backend lint/type-check/tests and frontend lint/typecheck/production build

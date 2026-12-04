@@ -280,3 +280,55 @@ async def test_refresh_persists_new_instrument_catalogue() -> None:
     await service.list_instruments(refresh=True)
     assert persistence.calls == 2
     await service.close()
+
+
+@pytest.mark.asyncio
+async def test_reconnect_backoff_increases_after_tick_then_stream_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.market_data as market_data_module
+
+    class RepeatedFailureAdapter(ContractFixtureAdapter):
+        async def close(self) -> None:
+            return None
+
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.25"),
+                    provider_timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                    received_at=datetime.now(UTC),
+                )
+                raise BrokerAdapterError(
+                    BrokerError(
+                        provider="fixture",
+                        code="STREAM_DROPPED",
+                        message="fixture stream ended",
+                        retryable=True,
+                    )
+                )
+            return stream()
+
+    delays: list[float] = []
+    service: MarketDataService
+
+    async def capture_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) == 2:
+            service._stopping = True
+
+    monkeypatch.setattr(market_data_module.random, "uniform", lambda low, high: 1.0)
+    monkeypatch.setattr(market_data_module.asyncio, "sleep", capture_sleep)
+    service = MarketDataService(
+        RepeatedFailureAdapter(),
+        reconnect_initial_seconds=1,
+        reconnect_max_seconds=8,
+        reconnect_stable_seconds=60,
+    )
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
+    assert delays == [1, 2]
+    await service.close()

@@ -431,3 +431,14 @@ async def test_deriv_adapter_correlates_application_ping_response(
     assert response["msg_type"] == "ping"
     assert any(request.get("ping") == 1 for request in fake_socket.sent)
     await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_adapter_close_cancels_application_heartbeat(fake_socket: FakeWebSocket) -> None:
+    adapter = DerivMarketDataAdapter()
+    await adapter.connect()
+    heartbeat_task = adapter._heartbeat_task
+    assert heartbeat_task is not None
+    await adapter.close()
+    assert heartbeat_task.done()
+    assert heartbeat_task.cancelled()

@@ -64,6 +64,8 @@ class FakeWebSocket:
                 "tick": {"symbol": request["ticks"], "quote": "1.25", "epoch": 1767225602},
                 "subscription": {"id": "sub-1"},
             }
+        elif "ping" in request:
+            response = {"req_id": request_id, "msg_type": "ping", "ping": 1}
         elif "forget" in request:
             response = {"req_id": request_id, "msg_type": "forget", "forget": 1}
         else:
@@ -417,4 +419,15 @@ async def test_unsubscribe_cleanup_has_a_bounded_timeout(
     await asyncio.wait_for(cancel_consumer(), timeout=1)
     assert any(item.get("forget") == "sub-1" for item in fake_socket.sent)
     assert not adapter._queues
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_deriv_adapter_correlates_application_ping_response(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter()
+    response = await adapter._request({"ping": 1})
+    assert response["msg_type"] == "ping"
+    assert any(request.get("ping") == 1 for request in fake_socket.sent)
     await adapter.close()

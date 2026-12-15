@@ -4,6 +4,9 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
+
 import anyio
 import pytest
 
@@ -15,7 +18,7 @@ from app.domain.errors import BrokerAdapterError
 
 class FakeWebSocket:
     def __init__(self) -> None:
-        self.messages: asyncio.Queue[str | None] = asyncio.Queue()
+        self.messages: asyncio.Queue[str | Exception | None] = asyncio.Queue()
         self.sent: list[dict[str, Any]] = []
 
     def __aiter__(self) -> AsyncIterator[str]:
@@ -26,6 +29,8 @@ class FakeWebSocket:
             item = await self.messages.get()
             if item is None:
                 return
+            if isinstance(item, Exception):
+                raise item
             yield item
 
     async def send(self, raw: str) -> None:
@@ -463,3 +468,85 @@ async def test_background_heartbeat_sends_ping_and_is_cancelled_on_close(
 async def _wait_for_ping(fake_socket: FakeWebSocket) -> None:
     while not any(request.get("ping") == 1 for request in fake_socket.sent):
         await asyncio.sleep(0.001)
+
+
+@pytest.mark.asyncio
+async def test_unexpected_provider_close_fails_all_symbol_subscribers_with_diagnostics(
+    fake_socket: FakeWebSocket,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    adapter = DerivMarketDataAdapter()
+    received_errors: dict[str, Exception] = {}
+
+    async def consume(symbol: str) -> None:
+        try:
+            async for _tick in adapter.subscribe_ticks(symbol):
+                pass
+        except Exception as exc:
+            received_errors[symbol] = exc
+
+    consumers = [
+        asyncio.create_task(consume("1HZ100V")),
+        asyncio.create_task(consume("1HZ10V")),
+    ]
+    await asyncio.wait_for(
+        _wait_for_subscriptions(fake_socket, expected=2),
+        timeout=1,
+    )
+    await fake_socket.messages.put(
+        ConnectionClosedError(Close(1011, "provider restart"), None)
+    )
+    await asyncio.wait_for(asyncio.gather(*consumers), timeout=1)
+
+    assert set(received_errors) == {"1HZ100V", "1HZ10V"}
+    assert all(isinstance(error, BrokerAdapterError) for error in received_errors.values())
+    assert not adapter._queues
+
+    close_records = [
+        record for record in caplog.records
+        if record.message == "deriv_websocket_closed"
+    ]
+    assert len(close_records) == 1
+    assert close_records[0].close_code == 1011
+    assert close_records[0].close_reason == "provider restart"
+    assert close_records[0].closure_mode == "exception"
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_transport_failure_logs_exception_type_and_message(
+    fake_socket: FakeWebSocket,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    adapter = DerivMarketDataAdapter()
+    consumer = asyncio.create_task(_consume_until_error(adapter, "1HZ100V"))
+    await asyncio.wait_for(
+        _wait_for_subscriptions(fake_socket, expected=1),
+        timeout=1,
+    )
+    await fake_socket.messages.put(OSError("simulated network reset"))
+    await asyncio.wait_for(consumer, timeout=1)
+
+    records = [
+        record for record in caplog.records
+        if record.message == "deriv_websocket_transport_failed"
+    ]
+    assert len(records) == 1
+    assert records[0].error_type == "OSError"
+    assert records[0].transport_error == "simulated network reset"
+    assert not adapter._queues
+    await adapter.close()
+
+
+async def _wait_for_subscriptions(
+    fake_socket: FakeWebSocket,
+    *,
+    expected: int,
+) -> None:
+    while sum("ticks" in request for request in fake_socket.sent) < expected:
+        await asyncio.sleep(0.001)
+
+
+async def _consume_until_error(adapter: DerivMarketDataAdapter, symbol: str) -> None:
+    async for _tick in adapter.subscribe_ticks(symbol):
+        pass

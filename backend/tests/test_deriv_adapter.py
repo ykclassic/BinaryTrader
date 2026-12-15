@@ -496,8 +496,12 @@ async def test_unexpected_provider_close_fails_all_symbol_subscribers_with_diagn
     await fake_socket.messages.put(
         ConnectionClosedError(Close(1011, "provider restart"), None)
     )
+    heartbeat_task = adapter._heartbeat_task
     await asyncio.wait_for(asyncio.gather(*consumers), timeout=1)
+    await asyncio.sleep(0)
 
+    assert heartbeat_task is not None and heartbeat_task.cancelled()
+    assert adapter._heartbeat_task is None
     assert set(received_errors) == {"1HZ100V", "1HZ10V"}
     assert all(isinstance(error, BrokerAdapterError) for error in received_errors.values())
     assert not adapter._queues

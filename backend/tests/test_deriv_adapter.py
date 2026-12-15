@@ -551,5 +551,6 @@ async def _wait_for_subscriptions(
 
 
 async def _consume_until_error(adapter: DerivMarketDataAdapter, symbol: str) -> None:
-    async for _tick in adapter.subscribe_ticks(symbol):
-        pass
+    with pytest.raises(BrokerAdapterError):
+        async for _tick in adapter.subscribe_ticks(symbol):
+            pass

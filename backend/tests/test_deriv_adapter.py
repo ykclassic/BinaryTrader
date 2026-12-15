@@ -4,11 +4,10 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
-from websockets.exceptions import ConnectionClosedError
-from websockets.frames import Close
-
 import anyio
 import pytest
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 from app.brokers.deriv import adapter as adapter_module
 from app.brokers.deriv.adapter import DerivMarketDataAdapter

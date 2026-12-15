@@ -54,3 +54,12 @@ The runtime role is `binarytrader_app`, scoped to the `binarytrader` database an
 - PostgreSQL P2-001 migration is already applied to the dedicated Neon `main` branch.
 - Database-level P2-001 tests verified all six tables, migration ledger, positive decimal persistence, rejection of zero and NaN quotes, provider-tick deduplication, and cross-provider quality-event FK enforcement.
 - Render runtime activation and live tick persistence remain pending until the P2-002 PR passes review and is merged.
+
+
+## Bounded scheduled ingestion (free-resource mode)
+
+The API process is not treated as an always-on ingestion worker. A GitHub Actions workflow runs a five-minute public-data-only ingestion window every six hours. Each run is serialized, has an eight-minute hard job timeout, is restricted to the single instrument `1HZ100V`, and opens a one-connection Neon pool using the least-privilege `binarytrader_app` role. No Render environment or Neon configuration is changed by this workflow.
+
+Before enabling the workflow, configure the repository Actions secret `BT_DATABASE_URL` with the existing pooled Neon runtime-role connection string. Do not use the Neon owner connection string. The workflow can also be invoked manually after the secret is configured. It fails closed if the configured symbol set differs from the single-symbol allowlist, the watch task stops early, or no valid tick arrives in the bounded window.
+
+This mode intentionally captures intermittent samples, not continuous market history. It does not backfill the gaps between runs, and it does not implement retention/deletion. Monitor Neon storage growth; do not expand symbols or increase run frequency until a measured pilot justifies it.

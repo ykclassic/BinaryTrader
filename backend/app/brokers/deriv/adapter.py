@@ -42,12 +42,17 @@ class DerivMarketDataAdapter:
         websocket_url: str = DEFAULT_PUBLIC_WS_URL,
         request_timeout_seconds: float = 12.0,
         cleanup_timeout_seconds: float = 5.0,
+        heartbeat_interval_seconds: float = 30.0,
     ) -> None:
+        if heartbeat_interval_seconds < 10 or heartbeat_interval_seconds > 60:
+            raise ValueError("heartbeat_interval_seconds must be between 10 and 60.")
         self._websocket_url = websocket_url
         self._request_timeout = request_timeout_seconds
         self._cleanup_timeout = cleanup_timeout_seconds
+        self._heartbeat_interval = heartbeat_interval_seconds
         self._socket: ClientConnection | None = None
         self._reader_task: asyncio.Task[None] | None = None
+        self._heartbeat_task: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._queues: dict[str, set[asyncio.Queue[Tick | Exception | None]]] = defaultdict(set)
         self._next_request_id = 0
@@ -91,10 +96,21 @@ class DerivMarketDataAdapter:
             self._reader_task = asyncio.create_task(
                 self._reader_loop(), name="deriv-ws-reader"
             )
+            self._heartbeat_task = asyncio.create_task(
+                self._heartbeat_loop(), name="deriv-ws-heartbeat"
+            )
 
     async def close(self) -> None:
         """Close the public socket and wake pending requests/subscribers."""
         self._closed = True
+        heartbeat_task = self._heartbeat_task
+        self._heartbeat_task = None
+        if heartbeat_task is not None and heartbeat_task is not asyncio.current_task():
+            heartbeat_task.cancel()
+            try:
+                await heartbeat_task
+            except asyncio.CancelledError:
+                pass
         task = self._reader_task
         self._reader_task = None
         if task is not None and task is not asyncio.current_task():
@@ -233,6 +249,32 @@ class DerivMarketDataAdapter:
                     except (BrokerAdapterError, TimeoutError):
                         logger.warning("deriv_subscription_cleanup_failed")
 
+    async def _heartbeat_loop(self) -> None:
+        """Keep the Deriv API session active with its application-level ping."""
+        try:
+            while not self._closed:
+                await asyncio.sleep(self._heartbeat_interval)
+                socket = self._socket
+                reader = self._reader_task
+                if socket is None or reader is None or reader.done():
+                    return
+                try:
+                    await self._request({"ping": 1})
+                    logger.debug("deriv_application_ping_succeeded")
+                except BrokerAdapterError as exc:
+                    logger.warning(
+                        "deriv_application_ping_failed",
+                        extra={"provider_code": exc.error.code},
+                    )
+                    self._fail_pending(exc)
+                    self._fail_queues(exc)
+                    current_socket = self._socket
+                    if current_socket is not None:
+                        await current_socket.close()
+                    return
+        except asyncio.CancelledError:
+            raise
+
     async def _request(self, payload: dict[str, Any]) -> dict[str, Any]:
         await self.connect()
         socket = self._socket
@@ -269,12 +311,53 @@ class DerivMarketDataAdapter:
                 if isinstance(message, dict):
                     self._dispatch_message(cast(dict[str, Any], message))
             if not self._closed:
+                close_code = getattr(socket, "close_code", None)
+                close_reason = getattr(socket, "close_reason", None)
+                logger.warning(
+                    "deriv_websocket_closed",
+                    extra={
+                        "close_code": close_code,
+                        "close_reason": str(close_reason or "")[:160],
+                        "closure_mode": "normal_iterator_end",
+                    },
+                )
                 error = self._connection_error(RuntimeError("provider closed the WebSocket"))
                 self._fail_pending(error)
                 self._fail_queues(error)
         except asyncio.CancelledError:
             raise
         except (ConnectionClosed, OSError, WebSocketException) as exc:
+            if isinstance(exc, ConnectionClosed):
+                received_close = getattr(exc, "rcvd", None)
+                sent_close = getattr(exc, "sent", None)
+                close_code = (
+                    getattr(received_close, "code", None)
+                    if received_close is not None
+                    else getattr(exc, "code", None)
+                )
+                close_reason = (
+                    getattr(received_close, "reason", "")
+                    if received_close is not None
+                    else getattr(exc, "reason", "")
+                )
+                logger.warning(
+                    "deriv_websocket_closed",
+                    extra={
+                        "close_code": close_code,
+                        "close_reason": str(close_reason or "")[:160],
+                        "sent_close_code": getattr(sent_close, "code", None),
+                        "sent_close_reason": str(getattr(sent_close, "reason", "") or "")[:160],
+                        "closure_mode": "exception",
+                    },
+                )
+            else:
+                logger.warning(
+                    "deriv_websocket_transport_failed",
+                    extra={
+                        "error_type": type(exc).__name__,
+                        "transport_error": str(exc)[:200],
+                    },
+                )
             error = self._connection_error(exc)
             self._fail_pending(error)
             self._fail_queues(error)
@@ -291,6 +374,14 @@ class DerivMarketDataAdapter:
         finally:
             if not self._closed:
                 self._socket = None
+                heartbeat_task = self._heartbeat_task
+                self._heartbeat_task = None
+                if (
+                    heartbeat_task is not None
+                    and heartbeat_task is not asyncio.current_task()
+                    and not heartbeat_task.done()
+                ):
+                    heartbeat_task.cancel()
 
     def _dispatch_message(self, message: dict[str, Any]) -> None:
         request_id = message.get("req_id")

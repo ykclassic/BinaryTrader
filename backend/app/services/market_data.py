@@ -1,6 +1,8 @@
 """Application-level market-data orchestration and bounded reconnect loops."""
 import asyncio
 import logging
+import random
+import time
 from collections.abc import Sequence
 from typing import Protocol
 
@@ -32,14 +34,18 @@ class MarketDataService:
         stale_after_seconds: float = 3.0,
         reconnect_initial_seconds: float = 1.0,
         reconnect_max_seconds: float = 30.0,
+        reconnect_stable_seconds: float = 60.0,
         persistence: MarketDataPersistence | None = None,
     ) -> None:
         if reconnect_initial_seconds <= 0 or reconnect_max_seconds < reconnect_initial_seconds:
             raise ValueError("Reconnect backoff bounds are invalid.")
+        if reconnect_stable_seconds <= 0:
+            raise ValueError("Reconnect stable duration must be positive.")
         self.adapter = adapter
         self.monitor = FeedMonitor(adapter.metadata.provider, stale_after_seconds)
         self.reconnect_initial = reconnect_initial_seconds
         self.reconnect_max = reconnect_max_seconds
+        self.reconnect_stable_seconds = reconnect_stable_seconds
         self.persistence = persistence
         self._instruments: tuple[Instrument, ...] = ()
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -108,23 +114,25 @@ class MarketDataService:
             }
         )
 
-    def watch(self, symbol: str) -> None:
+    def watch(self, symbol: str) -> asyncio.Task[None]:
         if not self._instruments:
             raise RuntimeError("Discover active instruments before starting a feed watch.")
         if not any(item.symbol == symbol and item.is_active for item in self._instruments):
             raise ValueError("Only provider-discovered active instruments can be watched.")
         if symbol in self._tasks and not self._tasks[symbol].done():
-            return
+            return self._tasks[symbol]
         self._stopping = False
-        self._tasks[symbol] = asyncio.create_task(
-            self._watch_loop(symbol), name=f"market-feed-{symbol}"
-        )
+        task = asyncio.create_task(self._watch_loop(symbol), name=f"market-feed-{symbol}")
+        self._tasks[symbol] = task
+        return task
 
     async def _watch_loop(self, symbol: str) -> None:
         delay = self.reconnect_initial
         while not self._stopping:
+            connected_at = 0.0
             try:
                 await self.adapter.connect()
+                connected_at = time.monotonic()
                 self.monitor.mark_subscribed(len(self._tasks))
                 async for tick in self.adapter.subscribe_ticks(symbol):
                     if self.monitor.record_tick(tick):
@@ -139,7 +147,6 @@ class MarketDataService:
                                     exc_info=False,
                                 )
                                 return
-                        delay = self.reconnect_initial
                 if self._stopping:
                     return
                 raise RuntimeError("Tick stream ended unexpectedly.")
@@ -156,21 +163,41 @@ class MarketDataService:
                     )
                     return
                 self.monitor.mark_reconnecting()
+                connection_duration = time.monotonic() - connected_at if connected_at else 0.0
+                if connection_duration >= self.reconnect_stable_seconds:
+                    delay = self.reconnect_initial
+                retry_delay = min(self.reconnect_max, delay * random.uniform(0.8, 1.2))
                 logger.warning(
                     "market_feed_reconnecting",
-                    extra={"symbol": symbol, "provider_code": exc.error.code},
+                    extra={
+                        "symbol": symbol,
+                        "provider_code": exc.error.code,
+                        "retry_delay_seconds": round(retry_delay, 2),
+                        "connection_duration_seconds": round(time.monotonic() - connected_at, 2)
+                        if connected_at else None,
+                    },
                 )
                 await self.adapter.close()
-                await asyncio.sleep(delay)
+                await asyncio.sleep(retry_delay)
                 delay = min(delay * 2, self.reconnect_max)
             except Exception as exc:
                 if self._stopping:
                     return
                 self.monitor.mark_reconnecting()
+                connection_duration = time.monotonic() - connected_at if connected_at else 0.0
+                if connection_duration >= self.reconnect_stable_seconds:
+                    delay = self.reconnect_initial
+                retry_delay = min(self.reconnect_max, delay * random.uniform(0.8, 1.2))
                 logger.warning(
                     "market_feed_reconnecting",
-                    extra={"symbol": symbol, "error_type": type(exc).__name__},
+                    extra={
+                        "symbol": symbol,
+                        "error_type": type(exc).__name__,
+                        "retry_delay_seconds": round(retry_delay, 2),
+                        "connection_duration_seconds": round(time.monotonic() - connected_at, 2)
+                        if connected_at else None,
+                    },
                 )
                 await self.adapter.close()
-                await asyncio.sleep(delay)
+                await asyncio.sleep(retry_delay)
                 delay = min(delay * 2, self.reconnect_max)

@@ -374,6 +374,14 @@ class DerivMarketDataAdapter:
         finally:
             if not self._closed:
                 self._socket = None
+                heartbeat_task = self._heartbeat_task
+                self._heartbeat_task = None
+                if (
+                    heartbeat_task is not None
+                    and heartbeat_task is not asyncio.current_task()
+                    and not heartbeat_task.done()
+                ):
+                    heartbeat_task.cancel()
 
     def _dispatch_message(self, message: dict[str, Any]) -> None:
         request_id = message.get("req_id")

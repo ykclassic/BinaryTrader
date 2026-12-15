@@ -311,6 +311,16 @@ class DerivMarketDataAdapter:
                 if isinstance(message, dict):
                     self._dispatch_message(cast(dict[str, Any], message))
             if not self._closed:
+                close_code = getattr(socket, "close_code", None)
+                close_reason = getattr(socket, "close_reason", None)
+                logger.warning(
+                    "deriv_websocket_closed",
+                    extra={
+                        "close_code": close_code,
+                        "close_reason": str(close_reason or "")[:160],
+                        "closure_mode": "normal_iterator_end",
+                    },
+                )
                 error = self._connection_error(RuntimeError("provider closed the WebSocket"))
                 self._fail_pending(error)
                 self._fail_queues(error)
@@ -318,17 +328,35 @@ class DerivMarketDataAdapter:
             raise
         except (ConnectionClosed, OSError, WebSocketException) as exc:
             if isinstance(exc, ConnectionClosed):
+                received_close = getattr(exc, "rcvd", None)
+                sent_close = getattr(exc, "sent", None)
+                close_code = (
+                    getattr(received_close, "code", None)
+                    if received_close is not None
+                    else getattr(exc, "code", None)
+                )
+                close_reason = (
+                    getattr(received_close, "reason", "")
+                    if received_close is not None
+                    else getattr(exc, "reason", "")
+                )
                 logger.warning(
                     "deriv_websocket_closed",
                     extra={
-                        "close_code": exc.code,
-                        "close_reason": str(exc.reason)[:160],
+                        "close_code": close_code,
+                        "close_reason": str(close_reason or "")[:160],
+                        "sent_close_code": getattr(sent_close, "code", None),
+                        "sent_close_reason": str(getattr(sent_close, "reason", "") or "")[:160],
+                        "closure_mode": "exception",
                     },
                 )
             else:
                 logger.warning(
                     "deriv_websocket_transport_failed",
-                    extra={"error_type": type(exc).__name__},
+                    extra={
+                        "error_type": type(exc).__name__,
+                        "transport_error": str(exc)[:200],
+                    },
                 )
             error = self._connection_error(exc)
             self._fail_pending(error)

@@ -246,8 +246,55 @@ class DerivMarketDataAdapter:
                     try:
                         with anyio.fail_after(self._cleanup_timeout):
                             await self._request({"forget": subscription_id})
-                    except (BrokerAdapterError, TimeoutError):
-                        logger.warning("deriv_subscription_cleanup_failed")
+                    except BrokerAdapterError as exc:
+                        code = exc.error.code
+                        if code == "REQUEST_TIMEOUT":
+                            failure_kind = "timeout"
+                        elif code in {"CONNECTION_ERROR", "CONNECTION_CLOSED"}:
+                            failure_kind = "socket_or_transport_failure"
+                        else:
+                            failure_kind = "provider_rejection"
+                        logger.warning(
+                            "deriv_subscription_cleanup_failed",
+                            extra={
+                                "symbol": symbol,
+                                "subscription_id": subscription_id,
+                                "failure_kind": failure_kind,
+                                "error_type": type(exc).__name__,
+                                "provider_code": code,
+                                "retryable": exc.error.retryable,
+                                "error_message": exc.error.message[:200],
+                            },
+                        )
+                    except TimeoutError as exc:
+                        logger.warning(
+                            "deriv_subscription_cleanup_failed",
+                            extra={
+                                "symbol": symbol,
+                                "subscription_id": subscription_id,
+                                "failure_kind": "timeout",
+                                "error_type": type(exc).__name__,
+                                "provider_code": None,
+                                "error_message": "Unsubscribe cleanup exceeded its timeout.",
+                            },
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "deriv_subscription_cleanup_failed",
+                            extra={
+                                "symbol": symbol,
+                                "subscription_id": subscription_id,
+                                "failure_kind": "unexpected_error",
+                                "error_type": type(exc).__name__,
+                                "provider_code": None,
+                                "error_message": str(exc)[:200],
+                            },
+                        )
+                    else:
+                        logger.debug(
+                            "deriv_subscription_cleanup_succeeded",
+                            extra={"symbol": symbol, "subscription_id": subscription_id},
+                        )
 
     async def _heartbeat_loop(self) -> None:
         """Keep the Deriv API session active with its application-level ping."""

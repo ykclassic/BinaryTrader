@@ -61,7 +61,8 @@ async def test_unsubscribe_failure_is_classified_and_does_not_escape(
     subscribed = asyncio.Event()
     reader_stop = asyncio.Event()
     adapter._socket = object()  # type: ignore[assignment]
-    adapter._reader_task = asyncio.create_task(reader_stop.wait())
+    reader_task = asyncio.create_task(reader_stop.wait())
+    adapter._reader_task = reader_task
     requests: list[dict[str, object]] = []
 
     async def request(payload: dict[str, object]) -> dict[str, object]:
@@ -77,7 +78,6 @@ async def test_unsubscribe_failure_is_classified_and_does_not_escape(
     stream = adapter.subscribe_ticks("1HZ100V")
     next_tick = asyncio.create_task(anext(stream))
     await asyncio.wait_for(subscribed.wait(), timeout=1)
-    adapter._queues["1HZ100V"].pop() if False else None
     queue = next(iter(adapter._queues["1HZ100V"]))
     await queue.put(None)
     with pytest.raises(StopAsyncIteration):
@@ -95,7 +95,7 @@ async def test_unsubscribe_failure_is_classified_and_does_not_escape(
     assert any("forget" in request for request in requests)
 
     reader_stop.set()
-    await adapter._reader_task
+    await reader_task
 
 
 @pytest.mark.asyncio

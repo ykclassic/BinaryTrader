@@ -73,6 +73,8 @@ Copy `../.env.example` to `backend/.env` when running Uvicorn from the `backend/
 
 The first release is a read-only Market Intelligence Dashboard.
 
+Production frontend: https://binarytrader.vercel.app
+
 ```bash
 cd frontend
 cp .env.example .env.local

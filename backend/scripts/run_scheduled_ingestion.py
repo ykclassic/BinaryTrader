@@ -111,7 +111,7 @@ async def run(duration_seconds: int) -> None:
             "duration_seconds": duration_seconds,
             "elapsed_seconds": round((now - started_at).total_seconds(), 3),
             "accepted_ticks": service.accepted_tick_count,
-            "persisted_ticks": service.persisted_tick_count,
+            "inserted_ticks": service.inserted_tick_count,
             "last_tick_received_at": last_tick_at.isoformat() if last_tick_at else None,
             "last_tick_age_seconds": (
                 round((now - last_tick_at).total_seconds(), 3)

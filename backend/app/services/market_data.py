@@ -50,6 +50,8 @@ class MarketDataService:
         self._instruments: tuple[Instrument, ...] = ()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
+        self.accepted_tick_count = 0
+        self.persisted_tick_count = 0
 
     async def start(self) -> None:
         """Connect and discover instruments; does not subscribe unless configured."""
@@ -136,9 +138,11 @@ class MarketDataService:
                 self.monitor.mark_subscribed(len(self._tasks))
                 async for tick in self.adapter.subscribe_ticks(symbol):
                     if self.monitor.record_tick(tick):
+                        self.accepted_tick_count += 1
                         if self.persistence is not None:
                             try:
                                 await self.persistence.persist_tick(tick)
+                                self.persisted_tick_count += 1
                             except PersistenceError:
                                 self.monitor.mark_degraded()
                                 logger.error(

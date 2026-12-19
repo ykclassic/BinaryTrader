@@ -221,7 +221,7 @@ async def test_market_service_persists_discovered_instruments_and_live_ticks() -
     assert len(persistence.ticks) == 1
     assert persistence.ticks[0].symbol == "TEST_SYMBOL"
     assert service.accepted_tick_count == 1
-    assert service.persisted_tick_count == 1
+    assert service.inserted_tick_count == 1
     await service.close()
 
 
@@ -333,4 +333,45 @@ async def test_reconnect_backoff_increases_after_tick_then_stream_failure(
     service.watch("TEST_SYMBOL")
     await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
     assert delays == [1, 2]
+    await service.close()
+
+
+
+@pytest.mark.asyncio
+async def test_market_service_does_not_count_deduplicated_tick_as_inserted() -> None:
+    class DeduplicatingPersistence:
+        async def upsert_instruments(self, instruments: tuple[Instrument, ...]) -> None:
+            del instruments
+
+        async def persist_tick(self, tick: Tick) -> bool:
+            del tick
+            return False
+
+    class SingleTickAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.25"),
+                    provider_timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                    received_at=datetime.now(UTC),
+                )
+                await asyncio.Event().wait()
+
+            return stream()
+
+    service = MarketDataService(
+        SingleTickAdapter(),
+        persistence=DeduplicatingPersistence(),
+    )
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    for _ in range(100):
+        if service.accepted_tick_count:
+            break
+        await asyncio.sleep(0.01)
+
+    assert service.accepted_tick_count == 1
+    assert service.inserted_tick_count == 0
     await service.close()

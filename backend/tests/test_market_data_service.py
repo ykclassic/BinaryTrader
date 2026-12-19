@@ -220,6 +220,8 @@ async def test_market_service_persists_discovered_instruments_and_live_ticks() -
     await asyncio.wait_for(persistence.tick_received.wait(), timeout=1)
     assert len(persistence.ticks) == 1
     assert persistence.ticks[0].symbol == "TEST_SYMBOL"
+    assert service.accepted_tick_count == 1
+    assert service.persisted_tick_count == 1
     await service.close()
 
 

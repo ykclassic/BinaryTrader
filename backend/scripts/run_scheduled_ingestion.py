@@ -3,7 +3,7 @@ import argparse
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from app.brokers.deriv.adapter import DerivMarketDataAdapter
 from app.core.config import Settings
@@ -45,7 +45,6 @@ async def run(duration_seconds: int) -> None:
     result = "failed"
     failure_reason: str | None = None
     persistence_healthy: bool | None = None
-    cleanup_warning_observed = False
     try:
         await repository.connect()
         persistence_healthy = await repository.health_check()

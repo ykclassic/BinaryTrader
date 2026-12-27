@@ -1,237 +1,167 @@
 # Phase 0 — Engineering Stabilization and Continuous-Ingestion Worker Design
 
 - Repository: `ykclassic/BinaryTrader`
-- Review date: 2026-12-27
-- Last verified: 2026-12-27 UTC; PR #14 exact-head CI remains pending.
-- Baseline `main`: `576f18ad319a92f8081a99761b43c6a31ab4f5e3`
+- Audit date: 2026-12-27
+- Evidence refresh: 2026-12-27 09:49 UTC
+- Production main commit: `576f18ad319a92f8081a99761b43c6a31ab4f5e3`
 - Scope: public market-data ingestion and persistence only
 - Trading execution: disabled; no demo or live orders
 
 ## 1. Executive status
 
-Phase 0 is an engineering-stabilization gate before further strategy or execution work. It addresses catalogue request amplification, provider subscription duplication, silent-feed recovery, durable quality-event recording, and the operating model for continuous ingestion.
+**Phase 0 remains IN PROGRESS and is not cleared for continuous ingestion.**
 
-PR #12 and PR #13 have passed checks on their latest inspected heads. PR #14's earlier tested head passed Backend CI and PostgreSQL 17 integration; its current rebased head requires a fresh run. All four PRs remain drafts. Phase 0 is not accepted until the current heads pass, production and browser checks are completed, and the release gates below are met.
+The PR #15 Vercel preview build is verified READY on its inspected head. PR #14's exact head has passing Backend CI and PostgreSQL 17 integration checks. The PR #15 diff against PR #14's current head contains only README and two documentation files; it does not omit the PR #14 implementation.
 
-No production migration, Render configuration change, paid service, broker credential, demo order, or live execution has been introduced by this work.
+Production evidence has improved: Render is live, its current logs show HTTP 200 responses for readiness, instrument catalogue, feed-status and SSE routes, and Neon shows active tick persistence with the checkpoint matching the latest tick. However, the deployed backend is still the pre-Phase-0 main commit. The new dependency-health and quality-event runtime changes have not been deployed or validated in production.
 
-## 2. Verified current state
+The remaining blockers are:
+- Browser-level preview and dashboard interaction verification.
+- Main-branch protection and required checks.
+- Applying the PR #14 least-privilege quality-event migration to production, which requires explicit owner approval.
+- A bounded 24-hour one-symbol soak with operational metrics.
+- Merging the Phase 0 implementation PRs, which has not been authorized.
 
-### Repository and release governance
+No production migration, Phase 0 production deployment, paid service, broker credential, demo order or live execution has been introduced by this audit.
 
-- Default branch: `main`.
-- Main commit at inspection: `576f18ad319a92f8081a99761b43c6a31ab4f5e3`.
-- No open pull requests existed before this Phase 0 work.
-- GitHub reported `main` as unprotected, with no required status checks. This is a release-governance gap.
-- The GitHub integration available for this task can create branches and PRs but does not expose a branch-protection/ruleset mutation action. Protection therefore remains a GitHub repository-settings task.
+## 2. Repository and PR evidence
 
-Recommended `main` ruleset:
-- Require pull requests; block direct pushes and force pushes.
-- Require Backend CI and Frontend CI to pass.
-- Require at least one independent approval for production-affecting changes.
-- Require conversations to be resolved before merge.
-- Keep production deployments and database migrations behind explicit approval.
+Default branch is `main`, currently at `576f18ad319a92f8081a99761b43c6a31ab4f5e3`. The branch is unprotected; no required status checks or review rules were found. The connected GitHub integration does not expose a branch-protection/ruleset mutation action, so this must be configured in repository settings.
 
-### Render API and ingestion
+| PR | Scope | Latest inspected evidence |
+|---|---|---|
+| [#12](https://github.com/ykclassic/BinaryTrader/pull/12) | Catalogue cache and shared Deriv subscriptions | Head `619e503ccce107bb5e3334121986a3143ef257ec`; Backend CI 153 passed, 91.39%; Ruff/Mypy and frontend lint/typecheck/build passed |
+| [#13](https://github.com/ykclassic/BinaryTrader/pull/13) | Silent-feed watchdog, structured diagnostics and dependency health | Head `a33413614978020472f1d66ef32b98b71fa81bbd`; Backend CI 157 passed, 90.44%; Ruff/Mypy passed |
+| [#14](https://github.com/ykclassic/BinaryTrader/pull/14) | Quality-event persistence, insert-only migration and PostgreSQL integration | Exact head `0440a762a78e86e8a3a3328db10f896e638f1aaf`; Backend CI 162 passed, 2 skipped, 90.11%; Ruff/Mypy passed; PostgreSQL 17 integration passed |
+| [#15](https://github.com/ykclassic/BinaryTrader/pull/15) | Phase 0 evidence report and Phase 1 implementation plan | Head `aaa77adc61502515d52ed59ff1a3d36ffb735ff4`; documentation-only diff against PR #14 current head |
 
-The Render service is a Free web service named `binarytrader-api`. Its environment-key inventory confirms:
-- `BT_MARKET_DATA_ENABLED`
-- `BT_MARKET_PERSISTENCE_ENABLED`
-- `BT_MARKET_WATCH_SYMBOLS`
-- `BT_DATABASE_URL`
+PR #15 is still an open draft. A commit comparison confirms its current head is eight commits ahead of PR #14's current head, with only three changed files in that comparison: README, this Phase 0 report and the Phase 1 plan. No GitHub Actions workflow runs were returned for the PR #15 head; the code-test evidence therefore remains the successful exact-head PR #14 runs, while PR #15 itself has a successful Vercel build.
 
-The API application lifespan starts the Deriv adapter, discovers instruments, and starts configured watch tasks in the same process. This is an API-process worker, not a separate background-worker service.
+No independent human review approval is recorded for PR #15.
 
-The service has no configured health-check path and Render auto-deploy is enabled for commits to `main`. The Render log and metric queries returned no records for the inspected 24-hour window, so current runtime health cannot be independently confirmed. Direct HTTP verification of the public readiness and feed-status endpoints also remained unverified.
+## 3. PR #15 preview verification
 
-### Neon database
+Vercel deployment:
+- Project: `binarytrader`
+- Deployment: `dpl_4JkWT1xqHaurdW4QXCSsCTpbdHFw`
+- Branch: `phase-0-worker-design-and-roadmap`
+- Commit: `aaa77adc61502515d52ed59ff1a3d36ffb735ff4`
+- State: `READY`
+- Preview URL: https://binarytrader-o75gf6knx-tech-solut-hub.vercel.app
 
-Read-only inspection of the Neon PostgreSQL 17 main branch returned:
+Build events confirm:
+- Correct GitHub repository, branch and commit cloned.
+- Next.js 15.5.29 detected.
+- Optimized production build compiled successfully.
+- Next.js lint and type validation completed.
+- Static page generation completed (4/4).
+- Deployment completed successfully.
 
-| Object / metric | Observed value |
+**What this does not prove:** the preview was not manually exercised in an interactive browser during this audit. The browser context was unavailable and direct page retrieval did not succeed. Therefore the page's rendered state, API-connected dashboard behavior, multi-consumer SSE fan-out and reconnect UX remain unverified. A READY deployment is build/deployment evidence, not browser acceptance.
+
+## 4. Production Render evidence
+
+Render service:
+- Service: `binarytrader-api`
+- Plan: Free web service
+- Region: Frankfurt
+- URL: https://binarytrader-api.onrender.com
+- State: live / not suspended
+- Auto-deploy: enabled for `main`
+- Health-check path: not configured
+- Latest deployed commit: `576f18ad319a92f8081a99761b43c6a31ab4f5e3`
+
+Recent application logs (2026-12-27 around 09:45–09:47 UTC) show HTTP 200 responses for:
+- `GET /api/v1/health/ready`
+- `GET /api/v1/market/instruments`
+- `GET /api/v1/market/feed-status`
+- `GET /api/v1/market/instruments/1HZ100V/stream`
+
+No error or warning log records were returned for the inspected 09:30–09:47 UTC interval. Render CPU and memory metrics returned recent data; HTTP request and latency metrics were empty. These observations confirm the current process is serving requests, but they do not establish 24-hour reliability.
+
+The new `GET /api/v1/health/dependencies` route from PR #13 has not been observed in production logs and is not part of the currently deployed main commit. Database/provider/worker dependency health for the Phase 0 implementation is therefore **not production-verified**.
+
+## 5. Neon database evidence
+
+Neon project: `autumn-scene-13541998`; branch: `main`; database: `binarytrader`; PostgreSQL 17.
+
+Read-only snapshot around 2026-12-27 09:48 UTC:
+| Metric | Observed value |
 |---|---:|
 | Market-data sources | 1 |
 | Instruments | 95 |
-| Persisted ticks | 16,024 |
+| Persisted ticks | 17,143 |
 | Ingestion checkpoints | 1 |
 | Data-quality events | 0 |
-| Latest tick received | 2026-12-27 06:03:36 UTC |
+| Tick rows received in the preceding hour | 1,119 |
 
-The existing `public.data_quality_events` table has provider and optional instrument references, severity validation, JSON-object validation, provider and local timestamps, and observation indexes. It was empty at inspection time. The production role `binarytrader_app` currently has no INSERT privilege on this table and no USAGE privilege on its identity sequence. PR #14 now includes a versioned insert-only permission migration; it is not applied to production.
+A subsequent read confirmed the latest tick and checkpoint match:
+- Checkpoint provider-event timestamp: `2026-12-27T09:48:40Z`
+- Checkpoint receipt timestamp: `2026-12-27T09:48:40.112Z`
+- Latest tick provider-event timestamp: `2026-12-27T09:48:40Z`
+- Latest tick receipt timestamp: `2026-12-27T09:48:40.112Z`
+- Equality check: true
 
-### Scheduled ingestion
+The schema migration ledger contains only `0001_bt_p2_001`. The PR #14 migration `0002_quality_event_runtime_insert.sql` has not been applied. The runtime role `binarytrader_app` currently has:
+- `INSERT` on `data_quality_events`: false
+- `USAGE` on `data_quality_events_id_seq`: false
+- `SELECT` on `data_quality_events`: false
 
-The current GitHub Actions workflow runs a bounded five-minute ingestion window every six hours and is restricted to the single instrument `1HZ100V`.
+This is the intended least-privilege baseline before the insert-only migration. Do not apply the migration without explicit owner approval. The current zero quality-event count does not test the new production write path.
 
-- Latest inspected run: succeeded.
-- Accepted ticks: 300.
-- Newly inserted ticks: 299.
-- Reconnects: 0.
-- Final tick age: 0.887 seconds.
-- An earlier run failed because the final tick was stale by 91.97 seconds.
+## 6. Scheduled ingestion and continuous-worker constraints
 
-The earlier failure exposed a code gap: the watch loop reconnected when the iterator raised, but did not independently time out when a connected stream stopped delivering ticks.
+The existing GitHub Actions schedule is a bounded five-minute run every six hours, restricted to `1HZ100V`. Its theoretical time coverage is:
 
-## 3. Phase 0 implementation PRs
+`5 minutes / 360 minutes × 100 = 1.3889%` (approximately 1.39%), assuming each scheduled run completes.
 
-| PR | Scope | Status at this snapshot |
+This schedule is not a continuous archive. Recent tick growth in Neon is evidence of active writes during the observation window, but it is not a substitute for a controlled 24-hour soak or proof of 24/7 availability.
+
+Render is a Free web service and auto-deploys from main. The current API process also hosts in-process market-data tasks. This is not an independently managed background worker. The Phase 1 plan correctly targets a separate worker with a singleton lease/advisory lock, bounded queues, backpressure, transactional tick/checkpoint writes, graceful shutdown and observable heartbeat/freshness.
+
+No paid worker, Redis, TimescaleDB, additional data provider or multi-symbol expansion is approved.
+
+## 7. Phase 0 acceptance gates
+
+| Gate | Current result | Evidence / blocker |
 |---|---|---|
-| [#12](https://github.com/ykclassic/BinaryTrader/pull/12) | Remove forced provider catalogue refresh; share upstream Deriv subscriptions; configurable catalogue TTL; cancellation-safe subscribe cleanup | Latest head `619e503ccce107bb5e3334121986a3143ef257ec`: Backend CI 153 passed, 91.39% coverage; Ruff/Mypy and frontend lint/typecheck/build passed |
-| [#13](https://github.com/ykclassic/BinaryTrader/pull/13) | Silent-feed watchdog, safe JSON diagnostics and dependency-health endpoint | Latest head `a33413614978020472f1d66ef32b98b71fa81bbd`: Backend CI 157 passed, 90.44% coverage; Ruff/Mypy/Pytest passed |
-| [#14](https://github.com/ykclassic/BinaryTrader/pull/14) | Runtime quality-event persistence, insert-only migration and PostgreSQL integration tests | Current head `0440a762a78e86e8a3a3328db10f896e638f1aaf` passed Backend CI: 162 passed, 2 skipped, 90.11% coverage; Ruff and Mypy passed. PostgreSQL 17 integration also passed on this exact head. |
-| [#15](https://github.com/ykclassic/BinaryTrader/pull/15) | Phase 0 evidence report and Phase 1 implementation plan | Documentation-only draft |
+| PR #12 backend/frontend checks | PASS on inspected heads | Backend 153 passed; frontend lint/typecheck/build passed |
+| PR #13 backend checks | PASS on inspected head | 157 passed |
+| PR #14 backend and PostgreSQL integration | PASS on exact head | 162 passed, 2 skipped; PostgreSQL 17 integration passed |
+| PR #15 Vercel preview build | PASS | Exact-head deployment READY; build/lint/type validation succeeded |
+| PR #15 interactive browser verification | NOT VERIFIED | No interactive browser session available during this audit |
+| Shared subscription and multi-consumer SSE behavior | TESTED IN CI, NOT LIVE-BROWSER-VERIFIED | Exact PR #12 regression tests passed; live dashboard interaction still pending |
+| Silent-feed watchdog | TESTED IN CI, NOT PRODUCTION-VERIFIED | PR #13 tests passed; new code not deployed |
+| Quality-event persistence and DB contract | TESTED ON DISPOSABLE POSTGRES, NOT IN PRODUCTION | Production migration unapplied; runtime grants remain absent |
+| Production dependency-health endpoint | NOT VERIFIED | Current Render deployment predates PR #13 |
+| Main branch protection | FAIL / OPEN GAP | Main remains unprotected; no branch-protection mutation tool available |
+| 24-hour one-symbol soak | NOT RUN | Requires an approved bounded test window and operational evidence collection |
+| Production migration / PR merges | AWAITING OWNER APPROVAL | No authorization to merge PR #12–#15 or apply migration |
 
-The PRs are intentionally unmerged. A green check on an earlier head does not validate a later commit. PR #14's current head must be revalidated after its rebase. No independent human review approval is recorded. The repository currently reports `main` as unprotected with no enabled branch-protection rules or required checks.
+Phase 0 is not accepted until the remaining gates are closed and evidenced. Do not start continuous ingestion or widen the symbol allowlist before then.
 
-## 4. Continuous-ingestion worker design
+## 8. Recommended main-branch ruleset
 
-### Current limitation
+Configure in GitHub repository settings:
+- Require pull requests; block direct pushes and force pushes.
+- Require Backend CI and Frontend CI.
+- Require at least one independent approval for production-affecting changes.
+- Require review conversations to be resolved.
+- Keep production deployment and database migration approvals explicit.
 
-Render documents that Free web services spin down after 15 minutes without inbound traffic and typically take about one minute to start again. Render also states that Background Workers are not available on the Free compute plan.
+The connected GitHub integration did not expose branch-protection/ruleset administration, so this setting has not been changed by this audit.
 
-Consequently:
-- The current API-lifespan feed can run continuously only while the Free web service remains active.
-- An idle period can terminate the in-process feed.
-- The six-hour GitHub Actions schedule is a bounded fallback, not a continuous stream.
-- Neither arrangement supports a claim of guaranteed 24/7 ingestion.
+## 9. Phase 1 preparation
 
-References:
-- Render Free instance limitations: https://render.com/docs/free
-- Render service sleep and background-worker availability: https://render.com/articles/do-render-apps-sleep-or-have-cold-starts
-- Render compute pricing: https://render.com/pricing
+The implementation sequence and acceptance matrix are documented in [Phase 1 — Market Data Infrastructure and Historical Data Foundation](PHASE_1_MARKET_DATA_FOUNDATION_PLAN.md).
 
-### Target production topology
+Phase 1 must begin with:
+1. Confirm the single-symbol `1HZ100V` pilot and acceptance thresholds.
+2. Define the separate worker lifecycle, lease/advisory lock and restart semantics.
+3. Preserve disposable PostgreSQL integration tests in CI.
+4. Define retention, export/backup and gap-recovery policy from measured storage growth.
+5. Establish worker, provider, database and freshness alert thresholds.
+6. Complete a 24-hour one-symbol soak and review the evidence.
+7. Obtain explicit approval before provisioning any paid always-on worker.
 
-Separate the API and ingestion worker so the API can restart or scale independently of the market-data connection.
-
-```text
-Deriv public WebSocket
-        |
-        v
-Dedicated Market-Data Worker
-  - one shared provider connection
-  - one upstream subscription per symbol
-  - bounded per-symbol queues
-  - timestamp/freshness validation
-  - stale-stream watchdog and jittered reconnect
-  - one durable writer
-        |
-        v
-Neon PostgreSQL
-  - market_data_sources
-  - market_instruments
-  - market_ticks
-  - ingestion_checkpoints
-  - data_quality_events
-        |
-        v
-FastAPI Read API  --->  Next.js Dashboard
-```
-
-Worker responsibilities:
-1. Start with an explicit allowlist of instruments; do not automatically subscribe to all 95 instruments.
-2. Establish one public Deriv connection and share each symbol subscription across local consumers.
-3. Validate normalized ticks and preserve provider-event and local-receive timestamps separately.
-4. Reconnect if the feed is silent beyond the configured threshold, even when the WebSocket itself remains open.
-5. Persist accepted ticks idempotently and advance the checkpoint transactionally.
-6. Persist bounded data-quality events for rejected data; deduplicate repeated detections during one continuous anomaly episode.
-7. Bound queue size, database pool size, retries, reconnect backoff and shutdown time.
-8. Expose worker heartbeat, last valid tick, reconnect count, queue saturation, accepted/inserted counts and database-write failures.
-9. On SIGTERM, stop accepting new work, cancel subscriptions, finish bounded persistence, close the WebSocket and database pool.
-10. Prevent duplicate workers with a database-backed lease or advisory lock before allowing more than one instance.
-
-The API process should read persisted state and expose health; it should not be responsible for keeping the ingestion worker alive.
-
-### Zero-budget operating mode
-
-Until a paid worker is explicitly approved:
-- Keep the existing single-symbol, five-minute scheduled ingestion job as a bounded data-collection fallback.
-- Do not describe this as continuous ingestion.
-- Do not increase schedule frequency until included GitHub Actions usage and database growth are measured.
-- Keep the Render API on its current plan; do not add a paid worker, upgrade compute, or create another service.
-- Keep the public-data-only boundary and execution disabled.
-
-### Cost gate
-
-Render's current documentation lists no Free Background Worker tier and shows paid compute beginning at approximately $7/month for the smallest 0.5 CPU / 512 MB service. This is a planning reference, not authorization to incur the cost. Confirm the current worker-specific price and any workspace usage charges before provisioning.
-
-## 5. Storage and performance controls
-
-The current database has 16,024 tick rows. Before widening the watchlist:
-- Measure row and index growth per instrument over a representative 24-hour run.
-- Confirm whether provider sequence identifiers are consistently available. The current fingerprint only deduplicates when a provider sequence exists; identical quote/time pairs without a stable ID are not automatically discarded.
-- Define retention, partitioning and export/backup policy from measured storage growth.
-- Keep the worker's pool small and avoid one database connection per instrument.
-- Batch writes only after measuring latency and defining a bounded flush interval; do not trade away durable checkpoint semantics.
-- Add explicit gap detection and recovery/backfill rules before relying on the archive for research or backtesting.
-
-## 6. Phase 0 acceptance gates
-
-Phase 0 is complete only when all of the following are evidenced:
-
-1. PR #12, #13 and #14 pass Backend CI on their final exact heads; PR #12 also passes Frontend CI and its preview build.
-2. The same-symbol concurrency regression proves one upstream subscription, tick fan-out to all local consumers, and unsubscribe only after the last consumer exits.
-3. Ordinary dashboard polling reads cached instruments; provider discovery refreshes no more frequently than the configured TTL unless an explicit refresh is requested.
-4. A silent-stream regression proves the worker exits the stalled subscription and attempts bounded reconnection.
-5. Scheduled-ingestion diagnostics expose safe structured counts and failure categories without credentials or raw sensitive payloads.
-6. Out-of-order tick events persist to `data_quality_events`, rejected ticks are not counted as valid, repeated events during one anomaly episode do not flood the table, and persistence failure degrades/stops the feed.
-7. PostgreSQL contract tests validate foreign keys, JSONB payload constraints, event timestamps and transaction failure behavior on a disposable test database.
-8. The dashboard preview is manually verified against the deployed API; a ready Vercel build alone is not browser acceptance.
-9. The `main` branch protection gap is closed before production-affecting merges.
-10. A 24-hour bounded soak test records uptime, tick freshness, reconnects, gaps, database writes and resource usage before any continuous-worker budget decision.
-
-## 7. Phase 1 implementation preparation
-
-The detailed Phase 1 implementation sequence and acceptance test matrix are in [Phase 1 — Market Data Infrastructure and Historical Data Foundation](PHASE_1_MARKET_DATA_FOUNDATION_PLAN.md).
-
-After Phase 0 acceptance, prepare the next implementation phase in this order:
-
-1. Confirm the one-symbol pilot and any expansion criteria.
-2. Define worker lease and restart semantics.
-3. Add a disposable PostgreSQL integration-test target to CI.
-4. Define retention and gap-recovery policy from measured storage growth.
-5. Establish health-check and operational alert thresholds.
-6. Run a 24-hour soak on an approved environment.
-7. Review the evidence and only then request approval for any paid always-on worker.
-
-No strategy execution, demo orders, broker authentication or live trading is part of this phase.
-
-## 8. Explicit non-claims
-
-- A ready Vercel preview does not prove browser-level application acceptance.
-- Empty Render metrics/log queries do not prove service health.
-- A successful five-minute scheduled ingestion run does not prove 24/7 availability.
-- The existing Phase 1 acceptance report does not validate the new Phase 0 changes.
-- No profitability, strategy performance or trade-execution readiness claim is made.
-
-
-## 9. Latest audit update — 2026-12-27
-
-### Verified production state
-
-- Vercel production remains on main commit `576f18ad319a92f8081a99761b43c6a31ab4f5e3`; no Phase 0 production deployment was initiated.
-- Render remains a Free web service on the same main commit. Auto-deploy is enabled, and the Render health-check path is empty.
-- Render environment variable names for market data and persistence are present; secret values were not retrieved.
-- Render returned no logs or metrics for the inspected 24-hour window. Public HTTP checks could not be completed from the inspection environment.
-- Neon main reports 1 source, 95 instruments, 16,024 ticks, 1 checkpoint, 0 quality events and an approximately 11 MB database. Latest persisted receipt is 2026-12-27 06:03:36 UTC.
-- The scheduled capture remains five minutes every six hours for `1HZ100V`. This is approximately 1.39% time coverage, not continuous history.
-
-### Additional implementation corrections
-
-- PR #14's current head `0440a762a78e86e8a3a3328db10f896e638f1aaf` passed Backend CI (162 passed, 2 skipped, 90.11%) and PostgreSQL 17 integration. Run IDs: `52089517270` and `52089517260`.
-
-- PR #12 adds `BT_MARKET_CATALOGUE_REFRESH_SECONDS` (default 300 seconds) and passes it into the market-data service. Normal frontend polling no longer forces provider discovery.
-- PR #12 reconciles cancellation during an in-flight Deriv subscribe acknowledgement; ambiguous upstream state causes a socket reset rather than an untracked subscription.
-- PR #13 adds `GET /api/v1/health/dependencies`. Process readiness remains distinct from database, provider, freshness, worker and external scheduled-job visibility.
-- PR #14 adds `0002_quality_event_runtime_insert.sql`, granting only INSERT and identity-sequence USAGE to `binarytrader_app`. It also adds disposable PostgreSQL 17 tests for role permissions, quality-event writes, tick deduplication and tick/checkpoint rollback atomicity.
-
-### Remaining Phase 0 gates
-
-1. Browser verification of the PR #14 preview and multi-consumer SSE/reconnect behavior.
-2. Additional branch coverage for adapter and dependency-health failure paths.
-3. Browser verification of the preview and multi-consumer SSE/reconnect behavior.
-4. Explicit authorization before applying the quality-event permission migration to production.
-5. Operational health verification and a bounded 24-hour one-symbol soak.
-6. Enable main-branch protection and required checks before production-affecting merges.
-
-**Phase 0 remains IN PROGRESS.** CI is green on the latest inspected heads of PRs #12, #13 and #14. Browser verification, production dependency-health checks, the production permission migration, a 24-hour soak and main-branch protection remain outstanding. No production migration, deployment, paid infrastructure, broker account authorization or trading execution has been performed.
+No indicators, strategies, signals, backtesting, paper trading, broker authentication or live execution are included in this Phase 1 foundation.

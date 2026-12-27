@@ -55,6 +55,11 @@ class DerivMarketDataAdapter:
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._queues: dict[str, set[asyncio.Queue[Tick | Exception | None]]] = defaultdict(set)
+        # One upstream Deriv subscription is shared by every local consumer of a symbol.
+        # Per-symbol locks serialize first-subscribe/last-unsubscribe transitions.
+        self._subscription_locks: dict[str, asyncio.Lock] = {}
+        self._provider_subscribed: set[str] = set()
+        self._subscription_ids: dict[str, str] = {}
         self._next_request_id = 0
         self._connected_at: datetime | None = None
         self._last_message_at: datetime | None = None
@@ -214,15 +219,28 @@ class DerivMarketDataAdapter:
             raise self._protocol_error(str(exc)) from exc
 
     async def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
-        """Subscribe to a symbol; consumer cancellation removes its local queue."""
+        """Share one provider subscription among all local consumers of a symbol."""
         queue: asyncio.Queue[Tick | Exception | None] = asyncio.Queue(maxsize=1000)
-        self._queues[symbol].add(queue)
-        subscription_id: str | None = None
+        lock = self._subscription_locks.setdefault(symbol, asyncio.Lock())
+
+        # Register the local consumer before requesting the provider stream so the
+        # first tick cannot arrive before this consumer has a queue.
+        async with lock:
+            self._queues[symbol].add(queue)
+            try:
+                if symbol not in self._provider_subscribed:
+                    response = await self._request({"ticks": symbol, "subscribe": 1})
+                    subscription = response.get("subscription")
+                    if isinstance(subscription, dict) and subscription.get("id") is not None:
+                        self._subscription_ids[symbol] = str(subscription["id"])
+                    self._provider_subscribed.add(symbol)
+            except BaseException:
+                self._queues[symbol].discard(queue)
+                if not self._queues[symbol]:
+                    self._queues.pop(symbol, None)
+                raise
+
         try:
-            response = await self._request({"ticks": symbol, "subscribe": 1})
-            subscription = response.get("subscription")
-            if isinstance(subscription, dict) and subscription.get("id") is not None:
-                subscription_id = str(subscription["id"])
             while True:
                 item = await queue.get()
                 if item is None:
@@ -231,70 +249,71 @@ class DerivMarketDataAdapter:
                     raise item
                 yield item
         finally:
-            self._queues[symbol].discard(queue)
-            if not self._queues[symbol]:
-                self._queues.pop(symbol, None)
-            if (
-                subscription_id is not None
-                and self._socket is not None
-                and self._reader_task is not None
-                and not self._reader_task.done()
-            ):
-                # Shield provider unsubscribe from Starlette's disconnect cancellation.
-                # The timeout bounds cleanup even if the provider stops responding.
-                with anyio.CancelScope(shield=True):
-                    try:
-                        with anyio.fail_after(self._cleanup_timeout):
-                            await self._request({"forget": subscription_id})
-                    except BrokerAdapterError as exc:
-                        code = exc.error.code
-                        if code == "REQUEST_TIMEOUT":
-                            failure_kind = "timeout"
-                        elif code in {"CONNECTION_ERROR", "CONNECTION_CLOSED"}:
-                            failure_kind = "socket_or_transport_failure"
-                        else:
-                            failure_kind = "provider_rejection"
-                        logger.warning(
-                            "deriv_subscription_cleanup_failed",
-                            extra={
-                                "symbol": symbol,
-                                "subscription_id": subscription_id,
-                                "failure_kind": failure_kind,
-                                "error_type": type(exc).__name__,
-                                "provider_code": code,
-                                "retryable": exc.error.retryable,
-                                "error_message": exc.error.message[:200],
-                            },
-                        )
-                    except TimeoutError as exc:
-                        logger.warning(
-                            "deriv_subscription_cleanup_failed",
-                            extra={
-                                "symbol": symbol,
-                                "subscription_id": subscription_id,
-                                "failure_kind": "timeout",
-                                "error_type": type(exc).__name__,
-                                "provider_code": None,
-                                "error_message": "Unsubscribe cleanup exceeded its timeout.",
-                            },
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "deriv_subscription_cleanup_failed",
-                            extra={
-                                "symbol": symbol,
-                                "subscription_id": subscription_id,
-                                "failure_kind": "unexpected_error",
-                                "error_type": type(exc).__name__,
-                                "provider_code": None,
-                                "error_message": str(exc)[:200],
-                            },
-                        )
+            # Shield the last-consumer transition from request cancellation. The
+            # cleanup timeout bounds both lock wait and provider unsubscribe.
+            with anyio.CancelScope(shield=True):
+                try:
+                    with anyio.fail_after(self._cleanup_timeout):
+                        async with lock:
+                            self._queues[symbol].discard(queue)
+                            if not self._queues[symbol]:
+                                self._queues.pop(symbol, None)
+                                self._provider_subscribed.discard(symbol)
+                                subscription_id = self._subscription_ids.pop(symbol, None)
+                                if (
+                                    subscription_id is not None
+                                    and self._socket is not None
+                                    and self._reader_task is not None
+                                    and not self._reader_task.done()
+                                ):
+                                    await self._request({"forget": subscription_id})
+                except TimeoutError:
+                    logger.warning(
+                        "deriv_subscription_cleanup_failed",
+                        extra={
+                            "symbol": symbol,
+                            "failure_kind": "timeout",
+                            "error_type": "TimeoutError",
+                            "provider_code": None,
+                            "error_message": "Subscription cleanup exceeded its timeout.",
+                        },
+                    )
+                except BrokerAdapterError as exc:
+                    code = exc.error.code
+                    if code == "REQUEST_TIMEOUT":
+                        failure_kind = "timeout"
+                    elif code in {"CONNECTION_ERROR", "CONNECTION_CLOSED"}:
+                        failure_kind = "socket_or_transport_failure"
                     else:
-                        logger.debug(
-                            "deriv_subscription_cleanup_succeeded",
-                            extra={"symbol": symbol, "subscription_id": subscription_id},
-                        )
+                        failure_kind = "provider_rejection"
+                    logger.warning(
+                        "deriv_subscription_cleanup_failed",
+                        extra={
+                            "symbol": symbol,
+                            "subscription_id": self._subscription_ids.get(symbol),
+                            "failure_kind": failure_kind,
+                            "error_type": type(exc).__name__,
+                            "provider_code": code,
+                            "retryable": exc.error.retryable,
+                            "error_message": exc.error.message[:200],
+                        },
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "deriv_subscription_cleanup_failed",
+                        extra={
+                            "symbol": symbol,
+                            "failure_kind": "unexpected_error",
+                            "error_type": type(exc).__name__,
+                            "provider_code": None,
+                            "error_message": str(exc)[:200],
+                        },
+                    )
+                else:
+                    logger.debug(
+                        "deriv_subscription_cleanup_succeeded",
+                        extra={"symbol": symbol},
+                    )
 
     async def _heartbeat_loop(self) -> None:
         """Keep the Deriv API session active with its application-level ping."""

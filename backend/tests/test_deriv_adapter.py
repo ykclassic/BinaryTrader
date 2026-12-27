@@ -554,3 +554,50 @@ async def _consume_until_error(adapter: DerivMarketDataAdapter, symbol: str) -> 
     with pytest.raises(BrokerAdapterError):
         async for _tick in adapter.subscribe_ticks(symbol):
             pass
+
+@pytest.mark.asyncio
+async def test_same_symbol_consumers_share_one_provider_subscription(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter()
+    first_ticks: asyncio.Queue[Any] = asyncio.Queue()
+    second_ticks: asyncio.Queue[Any] = asyncio.Queue()
+
+    async def consume(received: asyncio.Queue[Any]) -> None:
+        async for tick in adapter.subscribe_ticks("1HZ100V"):
+            received.put_nowait(tick)
+
+    first = asyncio.create_task(consume(first_ticks))
+    second = asyncio.create_task(consume(second_ticks))
+
+    async def wait_for_local_consumers() -> None:
+        while len(adapter._queues.get("1HZ100V", set())) != 2:
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(wait_for_local_consumers(), timeout=1)
+    tick_requests = [request for request in fake_socket.sent if "ticks" in request]
+    assert len(tick_requests) == 1
+
+    await fake_socket.messages.put(
+        json.dumps(
+            {
+                "msg_type": "tick",
+                "tick": {"symbol": "1HZ100V", "quote": "1.26", "epoch": 1767225603},
+            }
+        )
+    )
+    await asyncio.wait_for(second_ticks.get(), timeout=1)
+    assert await asyncio.wait_for(first_ticks.get(), timeout=1)
+
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    assert not any(request.get("forget") == "sub-1" for request in fake_socket.sent)
+    assert len(adapter._queues.get("1HZ100V", set())) == 1
+
+    second.cancel()
+    await asyncio.gather(second, return_exceptions=True)
+    forget_requests = [request for request in fake_socket.sent if request.get("forget") == "sub-1"]
+    assert len(forget_requests) == 1
+    assert not adapter._queues
+    assert not adapter._provider_subscribed
+    await adapter.close()

@@ -1,6 +1,5 @@
 """Health endpoint and middleware tests."""
 from fastapi.testclient import TestClient
-
 from pydantic import SecretStr
 
 from app.core.config import Settings

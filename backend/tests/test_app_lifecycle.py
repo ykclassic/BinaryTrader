@@ -12,10 +12,17 @@ def test_enabled_market_data_starts_and_closes_service(monkeypatch) -> None:
     monkeypatch.setattr(
         main_module, "DerivMarketDataAdapter", lambda websocket_url: ContractFixtureAdapter()
     )
-    app = create_app(Settings(environment="test", market_data_enabled=True))
+    app = create_app(
+        Settings(
+            environment="test",
+            market_data_enabled=True,
+            market_catalogue_refresh_seconds=42,
+        )
+    )
     with TestClient(app) as client:
         assert client.get("/api/v1/market/instruments").status_code == 200
         assert app.state.market_data_service is not None
+        assert app.state.market_data_service.catalogue_refresh_seconds == 42
     assert app.state.market_data_service is None
 
 

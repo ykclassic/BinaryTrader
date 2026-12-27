@@ -52,3 +52,17 @@ def test_feed_state_transitions_and_reconnect_count() -> None:
 def test_monitor_rejects_naive_snapshot_time() -> None:
     with pytest.raises(ValueError):
         FeedMonitor("fixture").snapshot(datetime(2026, 1, 1))
+
+def test_out_of_order_tick_returns_persistable_quality_issue() -> None:
+    monitor = FeedMonitor("fixture")
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    assert monitor.record_tick(make_tick(base + timedelta(seconds=2), base))
+    accepted, issue = monitor.evaluate_tick(
+        make_tick(base + timedelta(seconds=1), base + timedelta(seconds=1))
+    )
+    assert not accepted
+    assert issue is not None
+    assert issue.event_type == "out_of_order_tick"
+    assert issue.severity == "warning"
+    assert issue.details["reason"] == "provider_timestamp_regression"
+    assert monitor.last_provider_timestamp["TEST"] == base + timedelta(seconds=2)

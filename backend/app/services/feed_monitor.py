@@ -1,7 +1,17 @@
 """Provider-neutral feed freshness and connection-state monitor."""
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from app.domain.models import FeedState, FeedStatus, Tick
+
+
+@dataclass(frozen=True)
+class TickQualityIssue:
+    """A bounded, non-sensitive data-quality event derived from a normalized tick."""
+
+    event_type: str
+    severity: str
+    details: dict[str, str]
 
 
 class FeedMonitor:
@@ -42,15 +52,32 @@ class FeedMonitor:
     def mark_degraded(self) -> None:
         self.state = FeedState.DEGRADED
 
-    def record_tick(self, tick: Tick) -> bool:
-        """Record a valid in-order tick; reject provider timestamp regressions."""
+    def evaluate_tick(self, tick: Tick) -> tuple[bool, TickQualityIssue | None]:
+        """Accept in-order ticks and describe timestamp regressions for persistence."""
         previous = self.last_provider_timestamp.get(tick.symbol)
         if previous is not None and tick.provider_timestamp < previous:
-            return False
+            return (
+                False,
+                TickQualityIssue(
+                    event_type="out_of_order_tick",
+                    severity="warning",
+                    details={
+                        "symbol": tick.symbol,
+                        "reason": "provider_timestamp_regression",
+                        "previous_provider_timestamp": previous.isoformat(),
+                        "received_provider_timestamp": tick.provider_timestamp.isoformat(),
+                    },
+                ),
+            )
         self.last_provider_timestamp[tick.symbol] = tick.provider_timestamp
         self.last_message_at = tick.received_at
         self.last_valid_tick_at = tick.received_at
-        return True
+        return True, None
+
+    def record_tick(self, tick: Tick) -> bool:
+        """Record a valid in-order tick; retain the bool compatibility contract."""
+        accepted, _issue = self.evaluate_tick(tick)
+        return accepted
 
     def snapshot(self, now: datetime | None = None) -> FeedStatus:
         observed_now = now or datetime.now(UTC)

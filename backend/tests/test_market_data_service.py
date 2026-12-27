@@ -1,7 +1,7 @@
 """Market-data service lifecycle, freshness and reconnect behavior tests."""
 import asyncio
 from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -476,4 +476,73 @@ async def test_watch_task_status_reports_running_stopped_and_missing_symbols() -
         "STOPPED": False,
         "MISSING": False,
     }
+    await service.close()
+
+
+@pytest.mark.asyncio
+async def test_market_service_persists_out_of_order_tick_quality_event() -> None:
+    class RecordingPersistence:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, str, dict[str, str]]] = []
+            self.event_received = asyncio.Event()
+
+        async def upsert_instruments(self, instruments: tuple[Instrument, ...]) -> None:
+            del instruments
+
+        async def persist_tick(self, tick: Tick) -> bool:
+            del tick
+            return True
+
+        async def persist_quality_event(
+            self,
+            tick: Tick,
+            event_type: str,
+            severity: str,
+            details: dict[str, str],
+        ) -> None:
+            del tick
+            self.events.append((event_type, severity, details))
+            self.event_received.set()
+
+    class OutOfOrderAdapter(ContractFixtureAdapter):
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                now = datetime.now(UTC)
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.25"),
+                    provider_timestamp=now,
+                    received_at=now,
+                )
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.24"),
+                    provider_timestamp=now - timedelta(seconds=1),
+                    received_at=datetime.now(UTC),
+                )
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.23"),
+                    provider_timestamp=now - timedelta(seconds=2),
+                    received_at=datetime.now(UTC),
+                )
+                await asyncio.Event().wait()
+
+            return stream()
+
+    persistence = RecordingPersistence()
+    service = MarketDataService(OutOfOrderAdapter(), persistence=persistence)
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(persistence.event_received.wait(), timeout=1)
+
+    assert len(persistence.events) == 1
+    event_type, severity, details = persistence.events[0]
+    assert event_type == "out_of_order_tick"
+    assert severity == "warning"
+    assert details["symbol"] == "TEST_SYMBOL"
+    assert service.accepted_tick_count == 1
     await service.close()

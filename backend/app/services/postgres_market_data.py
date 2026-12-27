@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import ssl
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -63,6 +64,7 @@ class PostgresMarketDataRepository:
         self._command_timeout = command_timeout_seconds
         self._pool: asyncpg.Pool | None = None
         self._instrument_ids: dict[tuple[str, str], int] = {}
+        self._source_ids: dict[str, int] = {}
 
     async def connect(self) -> None:
         """Open the pool and verify the database before feed ingestion starts."""
@@ -96,6 +98,7 @@ class PostgresMarketDataRepository:
         """Close the pool and discard cached database identifiers."""
         pool, self._pool = self._pool, None
         self._instrument_ids.clear()
+        self._source_ids.clear()
         if pool is not None:
             await pool.close()
 
@@ -117,10 +120,10 @@ class PostgresMarketDataRepository:
         """Upsert provider and instrument metadata in one transaction."""
         pool = self._require_pool()
         new_ids: dict[tuple[str, str], int] = {}
+        source_ids: dict[str, int] = {}
         try:
             async with pool.acquire() as connection:
                 async with connection.transaction():
-                    source_ids: dict[str, int] = {}
                     for instrument in instruments:
                         provider = instrument.provider.lower()
                         source_id = source_ids.get(provider)
@@ -165,12 +168,70 @@ class PostgresMarketDataRepository:
                         )
                         new_ids[(provider, instrument.symbol)] = int(instrument_id)
             self._instrument_ids.update(new_ids)
+            self._source_ids.update(source_ids)
         except Exception as exc:
             logger.error(
                 "market_data_instrument_persistence_failed",
                 extra={"error_type": type(exc).__name__},
             )
             raise PersistenceError("Instrument metadata could not be persisted.") from exc
+
+    async def persist_quality_event(
+        self,
+        tick: Tick,
+        event_type: str,
+        severity: str,
+        details: dict[str, str],
+    ) -> None:
+        """Persist a normalized data-quality event against its provider/instrument."""
+        pool = self._require_pool()
+        if not event_type or len(event_type) > 64:
+            raise PersistenceError("Data-quality event type is invalid.")
+        if severity not in {"info", "warning", "error", "critical"}:
+            raise PersistenceError("Data-quality event severity is invalid.")
+        try:
+            details_json = json.dumps(details, separators=(",", ":"), sort_keys=True)
+        except (TypeError, ValueError) as exc:
+            raise PersistenceError("Data-quality event details are invalid.") from exc
+        if len(details_json.encode("utf-8")) > 4096:
+            raise PersistenceError("Data-quality event details exceed the size limit.")
+
+        provider = tick.provider.lower()
+        source_id = self._source_ids.get(provider)
+        if source_id is None:
+            raise PersistenceError("Data-quality event references an unknown provider.")
+        instrument_id = self._instrument_ids.get((provider, tick.symbol))
+
+        try:
+            async with pool.acquire() as connection:
+                await connection.execute(
+                    """
+                    INSERT INTO data_quality_events (
+                        source_id, instrument_id, event_type, severity,
+                        provider_event_at, received_at, details
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+                    """,
+                    source_id,
+                    instrument_id,
+                    event_type,
+                    severity,
+                    tick.provider_timestamp,
+                    tick.received_at,
+                    details_json,
+                )
+        except Exception as exc:
+            logger.error(
+                "market_data_quality_event_persistence_failed",
+                extra={
+                    "symbol": tick.symbol,
+                    "event_type": event_type,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            raise PersistenceError(
+                "Data-quality event could not be durably persisted."
+            ) from exc
 
     async def persist_tick(self, tick: Tick) -> bool:
         """Insert one normalized tick idempotently and advance its durable cursor."""

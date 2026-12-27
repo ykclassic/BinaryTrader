@@ -93,9 +93,22 @@ async def dependencies(request: Request) -> DependencyHealthResponse:
             detail="Market-data service is not initialized.",
         )
         freshness = DependencyHealth(
-            status="not_configured",
-            detail="No ingestion symbols are configured.",
+            status=(
+                "degraded"
+                if settings.market_watch_symbols
+                else "not_configured"
+            ),
+            detail=(
+                "Market-data service is not initialized."
+                if settings.market_watch_symbols
+                else "No ingestion symbols are configured."
+            ),
         )
+        if settings.market_watch_symbols and service is None:
+            worker = DependencyHealth(
+                status="degraded",
+                detail="Market-data service is not initialized.",
+            )
         if service is not None:
             try:
                 feed = await service.get_feed_status()

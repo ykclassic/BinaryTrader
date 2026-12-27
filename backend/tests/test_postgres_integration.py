@@ -5,7 +5,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 
 from app.domain.models import Instrument, Tick
-from app.services.postgres_market_data import PostgresMarketDataRepository
+from app.services.postgres_market_data import PersistenceError, PostgresMarketDataRepository
 
 
 @pytest_asyncio.fixture
@@ -218,6 +218,164 @@ async def test_quality_event_uses_insert_only_runtime_grants(
                 instrument_id,
             )
     finally:
+        if source_id is not None:
+            await owner_pool.execute(
+                "DELETE FROM public.data_quality_events WHERE source_id = $1",
+                source_id,
+            )
+        if instrument_id is not None:
+            await owner_pool.execute(
+                "DELETE FROM public.ingestion_checkpoints WHERE instrument_id = $1",
+                instrument_id,
+            )
+            await owner_pool.execute(
+                "DELETE FROM public.market_ticks WHERE instrument_id = $1",
+                instrument_id,
+            )
+            await owner_pool.execute(
+                "DELETE FROM public.market_instruments WHERE id = $1",
+                instrument_id,
+            )
+        if source_id is not None:
+            await owner_pool.execute(
+                "DELETE FROM public.market_data_sources WHERE id = $1",
+                source_id,
+            )
+
+
+@pytest.mark.asyncio
+async def test_tick_deduplication_and_checkpoint_rollback_are_atomic(
+    postgres_pools: tuple[asyncpg.Pool, asyncpg.Pool],
+) -> None:
+    owner_pool, runtime_pool = postgres_pools
+    provider = f"it_{uuid.uuid4().hex[:16]}"
+    symbol = f"IT_{uuid.uuid4().hex[:16]}"
+    instrument = Instrument(
+        provider=provider,
+        symbol=symbol,
+        display_name="PostgreSQL tick integration fixture",
+        market="synthetic",
+        is_active=True,
+    )
+    tick_time = datetime.now(UTC)
+    first_tick = Tick(
+        provider=provider,
+        symbol=symbol,
+        quote=Decimal("1.2345"),
+        provider_timestamp=tick_time,
+        received_at=tick_time,
+        sequence=101,
+    )
+    repository = PostgresMarketDataRepository(
+        "postgresql://integration:unused@localhost/binarytrader?sslmode=require"
+    )
+    repository._pool = runtime_pool
+
+    source_id: int | None = None
+    instrument_id: int | None = None
+    try:
+        await repository.upsert_instruments((instrument,))
+        source_id = repository._source_ids[provider]
+        instrument_id = repository._instrument_ids[(provider, symbol)]
+
+        assert await repository.persist_tick(first_tick) is True
+        assert await repository.persist_tick(first_tick) is False
+
+        # Without a provider sequence, identical quote/time pairs may be
+        # legitimate separate observations and must not be deduplicated.
+        unsequenced_tick = first_tick.model_copy(update={"sequence": None})
+        assert await repository.persist_tick(unsequenced_tick) is True
+        assert await repository.persist_tick(unsequenced_tick) is True
+
+        persisted_count = await owner_pool.fetchval(
+            """
+            SELECT count(*)
+            FROM public.market_ticks
+            WHERE instrument_id = $1
+            """,
+            instrument_id,
+        )
+        assert persisted_count == 3
+
+        checkpoint = await owner_pool.fetchrow(
+            """
+            SELECT last_provider_event_at, last_provider_sequence, last_received_at
+            FROM public.ingestion_checkpoints
+            WHERE instrument_id = $1
+            """,
+            instrument_id,
+        )
+        assert checkpoint is not None
+        assert checkpoint["last_provider_event_at"] == tick_time
+        assert checkpoint["last_provider_sequence"] == 101
+        assert checkpoint["last_received_at"] == tick_time
+
+        await owner_pool.execute(
+            """
+            CREATE OR REPLACE FUNCTION public.bt_test_reject_checkpoint()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $function$
+            BEGIN
+                IF NEW.last_provider_sequence = 999 THEN
+                    RAISE EXCEPTION 'intentional checkpoint failure';
+                END IF;
+                RETURN NEW;
+            END;
+            $function$;
+            """
+        )
+        await owner_pool.execute(
+            """
+            CREATE TRIGGER bt_test_reject_checkpoint
+            BEFORE INSERT OR UPDATE ON public.ingestion_checkpoints
+            FOR EACH ROW
+            EXECUTE FUNCTION public.bt_test_reject_checkpoint();
+            """
+        )
+
+        failing_tick = first_tick.model_copy(
+            update={
+                "sequence": 999,
+                "provider_timestamp": tick_time + timedelta(seconds=1),
+                "received_at": tick_time + timedelta(seconds=1),
+            }
+        )
+        with pytest.raises(PersistenceError, match="could not be durably persisted"):
+            await repository.persist_tick(failing_tick)
+
+        after_failure_count = await owner_pool.fetchval(
+            """
+            SELECT count(*)
+            FROM public.market_ticks
+            WHERE instrument_id = $1
+            """,
+            instrument_id,
+        )
+        assert after_failure_count == 3
+
+        checkpoint_after_failure = await owner_pool.fetchrow(
+            """
+            SELECT last_provider_event_at, last_provider_sequence, last_received_at
+            FROM public.ingestion_checkpoints
+            WHERE instrument_id = $1
+            """,
+            instrument_id,
+        )
+        assert checkpoint_after_failure is not None
+        assert checkpoint_after_failure["last_provider_event_at"] == tick_time
+        assert checkpoint_after_failure["last_provider_sequence"] == 101
+        assert checkpoint_after_failure["last_received_at"] == tick_time
+    finally:
+        await owner_pool.execute(
+            """
+            DROP TRIGGER IF EXISTS bt_test_reject_checkpoint
+            ON public.ingestion_checkpoints
+            """
+        )
+        await owner_pool.execute(
+            "DROP FUNCTION IF EXISTS public.bt_test_reject_checkpoint()"
+        )
         if source_id is not None:
             await owner_pool.execute(
                 "DELETE FROM public.data_quality_events WHERE source_id = $1",

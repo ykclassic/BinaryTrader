@@ -1,12 +1,12 @@
 """Bounded scheduled ingestion entry point for one public Deriv instrument."""
 import argparse
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime
 
 from app.brokers.deriv.adapter import DerivMarketDataAdapter
 from app.core.config import Settings
+from app.core.logging import configure_logging
 from app.services.market_data import MarketDataService
 from app.services.postgres_market_data import PostgresMarketDataRepository
 
@@ -100,7 +100,7 @@ async def run(duration_seconds: int) -> None:
         )
     except Exception as exc:
         if failure_reason is None:
-            failure_reason = f"{type(exc).__name__}:{str(exc)[:200]}"
+            failure_reason = type(exc).__name__
         raise
     finally:
         last_tick_at = service.monitor.last_valid_tick_at
@@ -129,7 +129,7 @@ async def run(duration_seconds: int) -> None:
             "failure_reason": failure_reason,
             "result": result,
         }
-        logger.info(json.dumps(diagnostic, sort_keys=True))
+        logger.info("scheduled_market_ingestion_diagnostic", extra=diagnostic)
         try:
             await service.close()
         finally:
@@ -137,7 +137,7 @@ async def run(duration_seconds: int) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    configure_logging("INFO")
     asyncio.run(run(parse_args().duration_seconds))
 
 

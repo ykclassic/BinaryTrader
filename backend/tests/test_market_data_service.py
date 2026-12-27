@@ -410,3 +410,53 @@ def test_service_rejects_invalid_catalogue_refresh_duration() -> None:
             ContractFixtureAdapter(),
             catalogue_refresh_seconds=0,
         )
+
+@pytest.mark.asyncio
+async def test_watch_reconnects_when_live_stream_becomes_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.market_data as market_data_module
+
+    class SilentAdapter(ContractFixtureAdapter):
+        def __init__(self) -> None:
+            self.close_calls = 0
+            self.subscription_calls = 0
+
+        async def close(self) -> None:
+            self.close_calls += 1
+
+        def subscribe_ticks(self, symbol: str) -> AsyncIterator[Tick]:
+            async def stream() -> AsyncIterator[Tick]:
+                self.subscription_calls += 1
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.25"),
+                    provider_timestamp=datetime.now(UTC),
+                    received_at=datetime.now(UTC),
+                )
+                await asyncio.Event().wait()
+
+            return stream()
+
+    adapter = SilentAdapter()
+    service = MarketDataService(
+        adapter,
+        stale_after_seconds=0.01,
+        reconnect_initial_seconds=0.01,
+        reconnect_max_seconds=0.02,
+    )
+
+    async def stop_after_retry(_delay: float) -> None:
+        service._stopping = True
+
+    monkeypatch.setattr(market_data_module.asyncio, "sleep", stop_after_retry)
+    await service.start()
+    service.watch("TEST_SYMBOL")
+    await asyncio.wait_for(service._tasks["TEST_SYMBOL"], timeout=1)
+
+    assert adapter.subscription_calls == 1
+    assert adapter.close_calls == 1
+    assert service.monitor.reconnect_count == 1
+    assert service.monitor.last_valid_tick_at is not None
+    await service.close()

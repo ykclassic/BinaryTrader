@@ -358,3 +358,65 @@ async def test_checkpoint_sequence_is_monotonic_for_equal_event_timestamps() -> 
     assert "EXCLUDED.last_provider_event_at =" in checkpoint_sql
     assert "GREATEST(" in checkpoint_sql
     assert "ingestion_checkpoints.last_provider_sequence" in checkpoint_sql
+
+@pytest.mark.asyncio
+async def test_repository_persists_data_quality_event_as_jsonb() -> None:
+    import json
+
+    connection = FakeConnection()
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool(connection)
+    await repository.upsert_instruments((make_instrument(),))
+    details = {
+        "symbol": "1HZ100V",
+        "reason": "provider_timestamp_regression",
+    }
+
+    await repository.persist_quality_event(
+        make_tick(),
+        event_type="out_of_order_tick",
+        severity="warning",
+        details=details,
+    )
+
+    query, args = connection.execute_calls[-1]
+    assert "INSERT INTO data_quality_events" in query
+    assert args[:4] == (7, 11, "out_of_order_tick", "warning")
+    assert json.loads(args[-1]) == details
+
+
+@pytest.mark.asyncio
+async def test_repository_wraps_data_quality_event_write_failure() -> None:
+    connection = FakeConnection(fail_write=True)
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool(connection)
+    await repository.upsert_instruments((make_instrument(),))
+
+    with pytest.raises(PersistenceError, match="could not be durably persisted"):
+        await repository.persist_quality_event(
+            make_tick(),
+            event_type="out_of_order_tick",
+            severity="warning",
+            details={"reason": "provider_timestamp_regression"},
+        )
+
+
+@pytest.mark.asyncio
+async def test_repository_rejects_oversized_quality_event_details() -> None:
+    repository = PostgresMarketDataRepository(
+        "postgresql://app:secret@db.example/db?sslmode=require"
+    )
+    repository._pool = FakePool()
+    await repository.upsert_instruments((make_instrument(),))
+
+    with pytest.raises(PersistenceError, match="size limit"):
+        await repository.persist_quality_event(
+            make_tick(),
+            event_type="out_of_order_tick",
+            severity="warning",
+            details={"payload": "x" * 5000},
+        )

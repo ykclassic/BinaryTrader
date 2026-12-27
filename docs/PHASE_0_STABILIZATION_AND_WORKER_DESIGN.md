@@ -78,7 +78,7 @@ The earlier failure exposed a code gap: the watch loop reconnected when the iter
 |---|---|---|
 | [#12](https://github.com/ykclassic/BinaryTrader/pull/12) | Remove forced provider catalogue refresh; share upstream Deriv subscriptions; configurable catalogue TTL; cancellation-safe subscribe cleanup | Latest head `619e503ccce107bb5e3334121986a3143ef257ec`: Backend CI 153 passed, 91.39% coverage; Ruff/Mypy and frontend lint/typecheck/build passed |
 | [#13](https://github.com/ykclassic/BinaryTrader/pull/13) | Silent-feed watchdog, safe JSON diagnostics and dependency-health endpoint | Latest head `a33413614978020472f1d66ef32b98b71fa81bbd`: Backend CI 157 passed, 90.44% coverage; Ruff/Mypy/Pytest passed |
-| [#14](https://github.com/ykclassic/BinaryTrader/pull/14) | Runtime quality-event persistence, insert-only migration and PostgreSQL integration tests | Earlier head `e09a30a8256b1f0f5b0c58bdb7b829d9fd89edf3` passed Backend CI (162 passed, 2 skipped, 90.11%) and PostgreSQL 17 integration. Rebased head `b4fa673af05984db0fca6e5165403654b76e8d97` passed PostgreSQL 17 integration but failed Ruff because the merged quality-event test lacked a `timedelta` import. That import was corrected in current head `0440a762a78e86e8a3a3328db10f896e638f1aaf`; no CI run is currently recorded for that exact head. |
+| [#14](https://github.com/ykclassic/BinaryTrader/pull/14) | Runtime quality-event persistence, insert-only migration and PostgreSQL integration tests | Current head `0440a762a78e86e8a3a3328db10f896e638f1aaf` passed Backend CI: 162 passed, 2 skipped, 90.11% coverage; Ruff and Mypy passed. PostgreSQL 17 integration also passed on this exact head. |
 | [#15](https://github.com/ykclassic/BinaryTrader/pull/15) | Phase 0 evidence report and Phase 1 implementation plan | Documentation-only draft |
 
 The PRs are intentionally unmerged. A green check on an earlier head does not validate a later commit. PR #14's current head must be revalidated after its rebase. No independent human review approval is recorded. The repository currently reports `main` as unprotected with no enabled branch-protection rules or required checks.
@@ -218,7 +218,7 @@ No strategy execution, demo orders, broker authentication or live trading is par
 
 ### Additional implementation corrections
 
-- PR #14's current head is `0440a762a78e86e8a3a3328db10f896e638f1aaf`; its last Backend CI run was on the preceding head and did not pass Ruff. The import correction is committed, but exact-head CI remains unverified.
+- PR #14's current head `0440a762a78e86e8a3a3328db10f896e638f1aaf` passed Backend CI (162 passed, 2 skipped, 90.11%) and PostgreSQL 17 integration. Run IDs: `52089517270` and `52089517260`.
 
 - PR #12 adds `BT_MARKET_CATALOGUE_REFRESH_SECONDS` (default 300 seconds) and passes it into the market-data service. Normal frontend polling no longer forces provider discovery.
 - PR #12 reconciles cancellation during an in-flight Deriv subscribe acknowledgement; ambiguous upstream state causes a socket reset rather than an untracked subscription.
@@ -227,11 +227,11 @@ No strategy execution, demo orders, broker authentication or live trading is par
 
 ### Remaining Phase 0 gates
 
-1. Fresh Backend CI and PostgreSQL integration checks on PR #14's current head `0440a762a78e86e8a3a3328db10f896e638f1aaf`.
+1. Browser verification of the PR #14 preview and multi-consumer SSE/reconnect behavior.
 2. Additional branch coverage for adapter and dependency-health failure paths.
 3. Browser verification of the preview and multi-consumer SSE/reconnect behavior.
 4. Explicit authorization before applying the quality-event permission migration to production.
 5. Operational health verification and a bounded 24-hour one-symbol soak.
 6. Enable main-branch protection and required checks before production-affecting merges.
 
-**Phase 0 remains IN PROGRESS.** No production migration, deployment, paid infrastructure, broker account authorization or trading execution has been performed.
+**Phase 0 remains IN PROGRESS.** CI is green on the latest inspected heads of PRs #12, #13 and #14. Browser verification, production dependency-health checks, the production permission migration, a 24-hour soak and main-branch protection remain outstanding. No production migration, deployment, paid infrastructure, broker account authorization or trading execution has been performed.

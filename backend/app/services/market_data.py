@@ -3,7 +3,7 @@ import asyncio
 import logging
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
 from app.brokers.base.protocols import MarketDataAdapter
@@ -155,6 +155,36 @@ class MarketDataService:
         self._tasks[symbol] = task
         return task
 
+    async def _iter_ticks_with_timeout(self, symbol: str) -> AsyncIterator[Tick]:
+        """Reconnect a silent stream instead of waiting indefinitely for another tick."""
+        iterator = self.adapter.subscribe_ticks(symbol).__aiter__()
+        timeout_seconds = self.monitor.stale_after.total_seconds()
+        try:
+            while True:
+                try:
+                    tick = await asyncio.wait_for(
+                        anext(iterator),
+                        timeout=timeout_seconds,
+                    )
+                except StopAsyncIteration:
+                    return
+                except TimeoutError as exc:
+                    logger.warning(
+                        "market_feed_tick_timeout",
+                        extra={
+                            "symbol": symbol,
+                            "stale_after_seconds": timeout_seconds,
+                        },
+                    )
+                    raise TimeoutError(
+                        f"No tick received for {symbol} within {timeout_seconds} seconds."
+                    ) from exc
+                yield tick
+        finally:
+            close = getattr(iterator, "aclose", None)
+            if close is not None:
+                await close()
+
     async def _watch_loop(self, symbol: str) -> None:
         delay = self.reconnect_initial
         while not self._stopping:
@@ -163,7 +193,7 @@ class MarketDataService:
                 await self.adapter.connect()
                 connected_at = time.monotonic()
                 self.monitor.mark_subscribed(len(self._tasks))
-                async for tick in self.adapter.subscribe_ticks(symbol):
+                async for tick in self._iter_ticks_with_timeout(symbol):
                     if self.monitor.record_tick(tick):
                         self.accepted_tick_count += 1
                         if self.persistence is not None:

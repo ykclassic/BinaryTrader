@@ -121,3 +121,29 @@ def test_enabled_persistence_initializes_and_closes_repository(monkeypatch) -> N
 
     assert repository.closed is True
     assert app.state.market_data_repository is None
+
+def test_json_formatter_includes_safe_diagnostics_and_excludes_unknown_fields() -> None:
+    import json
+    import logging
+
+    from app.core.logging import JsonFormatter
+
+    record = logging.LogRecord(
+        "binarytrader.test",
+        logging.WARNING,
+        __file__,
+        1,
+        "diagnostic_event",
+        (),
+        None,
+    )
+    record.symbol = "1HZ100V"
+    record.failure_kind = "timeout"
+    record.provider_code = "REQUEST_TIMEOUT"
+    record.api_token = "must-not-be-logged"
+
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["symbol"] == "1HZ100V"
+    assert payload["failure_kind"] == "timeout"
+    assert payload["provider_code"] == "REQUEST_TIMEOUT"
+    assert "api_token" not in payload

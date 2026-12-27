@@ -1,6 +1,5 @@
 """Minimal structured JSON logging; request bodies and secrets are never logged."""
 from datetime import UTC, datetime
-
 import json
 import logging
 

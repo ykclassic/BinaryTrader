@@ -134,6 +134,8 @@ class DerivMarketDataAdapter:
             )
         )
         self._finish_queues()
+        self._provider_subscribed.clear()
+        self._subscription_ids.clear()
 
     async def get_feed_status(self) -> FeedStatus:
         connected = (
@@ -229,7 +231,14 @@ class DerivMarketDataAdapter:
             self._queues[symbol].add(queue)
             try:
                 if symbol not in self._provider_subscribed:
-                    response = await self._request({"ticks": symbol, "subscribe": 1})
+                    subscribe_task = asyncio.create_task(
+                        self._request({"ticks": symbol, "subscribe": 1})
+                    )
+                    try:
+                        response = await asyncio.shield(subscribe_task)
+                    except asyncio.CancelledError:
+                        await self._reconcile_cancelled_subscribe(symbol, subscribe_task)
+                        raise
                     subscription = response.get("subscription")
                     if isinstance(subscription, dict) and subscription.get("id") is not None:
                         self._subscription_ids[symbol] = str(subscription["id"])
@@ -322,6 +331,60 @@ class DerivMarketDataAdapter:
                                         "subscription_id": subscription_id,
                                     },
                                 )
+
+    async def _reconcile_cancelled_subscribe(
+        self,
+        symbol: str,
+        request_task: asyncio.Task[dict[str, Any]],
+    ) -> None:
+        """Resolve an in-flight provider subscription before dropping its consumer."""
+        with anyio.CancelScope(shield=True):
+            try:
+                response = await asyncio.wait_for(
+                    asyncio.shield(request_task),
+                    timeout=self._request_timeout + self._cleanup_timeout,
+                )
+            except BrokerAdapterError as exc:
+                if exc.error.code in {
+                    "REQUEST_TIMEOUT",
+                    "CONNECTION_ERROR",
+                    "CONNECTION_CLOSED",
+                }:
+                    await self._close_after_uncertain_subscribe(symbol, type(exc).__name__)
+                return
+            except Exception as exc:
+                await self._close_after_uncertain_subscribe(symbol, type(exc).__name__)
+                return
+
+            subscription = response.get("subscription")
+            subscription_id = (
+                str(subscription["id"])
+                if isinstance(subscription, dict) and subscription.get("id") is not None
+                else None
+            )
+            if subscription_id is None:
+                await self._close_after_uncertain_subscribe(symbol, "missing_subscription_id")
+                return
+
+            try:
+                with anyio.fail_after(self._cleanup_timeout):
+                    await self._request({"forget": subscription_id})
+            except Exception as exc:
+                await self._close_after_uncertain_subscribe(symbol, type(exc).__name__)
+
+    async def _close_after_uncertain_subscribe(self, symbol: str, reason: str) -> None:
+        """Close the socket when a cancelled subscribe cannot be reconciled safely."""
+        logger.warning(
+            "deriv_cancelled_subscribe_connection_reset",
+            extra={"symbol": symbol, "reason": reason},
+        )
+        try:
+            await self.close()
+        except Exception as exc:
+            logger.warning(
+                "deriv_cancelled_subscribe_connection_reset_failed",
+                extra={"symbol": symbol, "error_type": type(exc).__name__},
+            )
 
     async def _heartbeat_loop(self) -> None:
         """Keep the Deriv API session active with its application-level ping."""

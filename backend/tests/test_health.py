@@ -21,6 +21,19 @@ def test_readiness_returns_ready() -> None:
     assert response.json() == {"status": "ready"}
 
 
+def test_dependencies_health_distinguishes_disabled_services() -> None:
+    response = client().get("/api/v1/health/dependencies")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "healthy"
+    assert payload["api"]["status"] == "healthy"
+    assert payload["database"]["status"] == "disabled"
+    assert payload["provider"]["status"] == "disabled"
+    assert payload["market_data_freshness"]["status"] == "disabled"
+    assert payload["ingestion_worker"]["status"] == "not_configured"
+    assert payload["background_jobs"]["status"] == "not_observed"
+
+
 def test_request_id_is_returned_when_valid() -> None:
     response = client().get("/api/v1/health/live", headers={"X-Request-ID": "test-run-123"})
     assert response.headers["X-Request-ID"] == "test-run-123"

@@ -297,7 +297,9 @@ class DerivMarketDataAdapter:
                                         "failure_kind": "timeout",
                                         "error_type": type(exc).__name__,
                                         "provider_code": None,
-                                        "error_message": "Unsubscribe cleanup exceeded its timeout.",
+                                        "error_message": (
+                                            "Unsubscribe cleanup exceeded its timeout."
+                                        ),
                                     },
                                 )
                             except Exception as exc:

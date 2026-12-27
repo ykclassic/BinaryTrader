@@ -24,6 +24,15 @@ class MarketDataPersistence(Protocol):
     async def persist_tick(self, tick: Tick) -> bool:
         ...
 
+    async def persist_quality_event(
+        self,
+        tick: Tick,
+        event_type: str,
+        severity: str,
+        details: dict[str, str],
+    ) -> None:
+        ...
+
 
 class MarketDataService:
     """Own one read-only adapter and expose normalized discovery/feed operations."""
@@ -55,6 +64,7 @@ class MarketDataService:
         self._catalogue_refreshed_at: float | None = None
         self._catalogue_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._active_quality_events: set[tuple[str, str]] = set()
         self._stopping = False
         self.accepted_tick_count = 0
         self.inserted_tick_count = 0
@@ -194,21 +204,49 @@ class MarketDataService:
                 connected_at = time.monotonic()
                 self.monitor.mark_subscribed(len(self._tasks))
                 async for tick in self._iter_ticks_with_timeout(symbol):
-                    if self.monitor.record_tick(tick):
-                        self.accepted_tick_count += 1
-                        if self.persistence is not None:
-                            try:
-                                inserted = await self.persistence.persist_tick(tick)
-                                if inserted:
-                                    self.inserted_tick_count += 1
-                            except PersistenceError:
-                                self.monitor.mark_degraded()
-                                logger.error(
-                                    "market_tick_persistence_stopped",
-                                    extra={"symbol": symbol},
-                                    exc_info=False,
-                                )
-                                return
+                    accepted, quality_issue = self.monitor.evaluate_tick(tick)
+                    if not accepted:
+                        if quality_issue is not None and self.persistence is not None:
+                            issue_key = (symbol, quality_issue.event_type)
+                            # Persist once per continuous anomaly episode. Repeated
+                            # bad ticks must not create an unbounded event flood.
+                            if issue_key not in self._active_quality_events:
+                                try:
+                                    await self.persistence.persist_quality_event(
+                                        tick,
+                                        quality_issue.event_type,
+                                        quality_issue.severity,
+                                        quality_issue.details,
+                                    )
+                                except PersistenceError:
+                                    self.monitor.mark_degraded()
+                                    logger.error(
+                                        "market_quality_event_persistence_stopped",
+                                        extra={
+                                            "symbol": symbol,
+                                            "event_type": quality_issue.event_type,
+                                        },
+                                        exc_info=False,
+                                    )
+                                    return
+                                self._active_quality_events.add(issue_key)
+                        continue
+
+                    self._active_quality_events.discard((symbol, "out_of_order_tick"))
+                    self.accepted_tick_count += 1
+                    if self.persistence is not None:
+                        try:
+                            inserted = await self.persistence.persist_tick(tick)
+                            if inserted:
+                                self.inserted_tick_count += 1
+                        except PersistenceError:
+                            self.monitor.mark_degraded()
+                            logger.error(
+                                "market_tick_persistence_stopped",
+                                extra={"symbol": symbol},
+                                exc_info=False,
+                            )
+                            return
                 if self._stopping:
                     return
                 raise RuntimeError("Tick stream ended unexpectedly.")

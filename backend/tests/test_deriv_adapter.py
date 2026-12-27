@@ -611,3 +611,59 @@ async def test_same_symbol_consumers_share_one_provider_subscription(
     assert not adapter._queues
     assert not adapter._provider_subscribed
     await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_subscribe_is_reconciled_before_consumer_cleanup(
+    fake_socket: FakeWebSocket,
+) -> None:
+    adapter = DerivMarketDataAdapter(
+        request_timeout_seconds=1.0,
+        cleanup_timeout_seconds=0.5,
+    )
+    original_send = fake_socket.send
+    subscribe_sent = asyncio.Event()
+    subscribe_request: dict[str, Any] = {}
+
+    async def delay_subscribe_ack(raw: str) -> None:
+        request = json.loads(raw)
+        if "ticks" in request:
+            fake_socket.sent.append(request)
+            subscribe_request.update(request)
+            subscribe_sent.set()
+            return
+        await original_send(raw)
+
+    fake_socket.send = delay_subscribe_ack  # type: ignore[method-assign]
+    stream = adapter.subscribe_ticks("1HZ100V")
+    consumer = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(subscribe_sent.wait(), timeout=1)
+
+    consumer.cancel()
+    await asyncio.sleep(0)
+    assert not consumer.done()
+
+    await fake_socket.messages.put(
+        json.dumps(
+            {
+                "req_id": subscribe_request["req_id"],
+                "msg_type": "tick",
+                "tick": {
+                    "symbol": "1HZ100V",
+                    "quote": "1.25",
+                    "epoch": 1767225602,
+                },
+                "subscription": {"id": "sub-cancel"},
+            }
+        )
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(consumer, timeout=1)
+
+    assert any(item.get("forget") == "sub-cancel" for item in fake_socket.sent)
+    assert "1HZ100V" not in adapter._provider_subscribed
+    assert "1HZ100V" not in adapter._subscription_ids
+    assert not adapter._queues
+    assert (await adapter.get_feed_status()).state.value == "connected"
+    await adapter.close()

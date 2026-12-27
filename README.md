@@ -1,10 +1,10 @@
 # BinaryTrader
 
-**Multi-broker binary-options trading intelligence platform.**
+**Provider-neutral binary-options market-data and trading-research platform.**
 
-BinaryTrader supports three user-selectable modes: signal-only, human-in-the-loop, and fully automated execution. Deriv is the first broker integration candidate; provider-specific behavior must remain behind provider-neutral contracts.
+The released implementation is a public-data, read-only market-monitoring dashboard using the Deriv adapter. Research workflows, paper trading, approval-required execution and automated execution are target capabilities, not currently released functionality.
 
-> **Safety status:** The current implementation includes a public, unauthenticated, read-only Deriv market-data adapter. Account authorization, proposals, demo orders, and live order execution are not implemented.
+> **Safety status:** Account authorization, broker proposals, demo orders, paper-trade execution and live order execution are not implemented in the production baseline. No broker credentials are required for public market data.
 
 ## Product direction
 
@@ -18,7 +18,9 @@ BinaryTrader supports three user-selectable modes: signal-only, human-in-the-loo
 
 - [Technical specification](docs/TECHNICAL_SPECIFICATION.md)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Phase 1 implementation plan](docs/PHASE_1_PLAN.md)
+- [Phase 0 stabilization report](docs/PHASE_0_STABILIZATION_AND_WORKER_DESIGN.md)
+- [Phase 1 market-data foundation plan](docs/PHASE_1_MARKET_DATA_FOUNDATION_PLAN.md)
+- [Initial Phase 1 implementation plan](docs/PHASE_1_PLAN.md)
 - [P2-001 historical storage schema](docs/BT_P2_001_STORAGE_SCHEMA.md)
 - [P2-002 durable market-data persistence](docs/BT_P2_002_DURABLE_PERSISTENCE.md)
 
@@ -39,7 +41,8 @@ uvicorn app.main:app --reload
 The API exposes:
 
 - `GET /api/v1/health/live` — process liveness.
-- `GET /api/v1/health/ready` — readiness while no external service is required.
+- `GET /api/v1/health/ready` — API process readiness only; it does not assert dependency health.
+- `GET /api/v1/health/dependencies` — database, provider, feed-freshness, ingestion-worker and scheduled-job visibility (introduced in the Phase 0 branch; not in production until the relevant PRs are released).
 - `GET /api/v1/market/instruments` — provider-discovered active instruments (requires `BT_MARKET_DATA_ENABLED=true`).
 - `GET /api/v1/market/feed-status` — normalized connection and feed-freshness status.
 - `GET /api/v1/market/instruments/{symbol}/contracts` — capabilities for the exact active instrument.
@@ -82,6 +85,6 @@ npm install
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_BASE_URL` to the FastAPI origin and `NEXT_PUBLIC_API_PREFIX` to the same path configured by backend `BT_API_PREFIX` (default `/api/v1`). The dashboard refreshes the provider-discovered instrument catalogue every five seconds so changes in instrument availability update the backend's active-symbol cache. Include the frontend origin in backend `BT_ALLOWED_ORIGINS`. The browser calls only the FastAPI API; live ticks are proxied by the backend using SSE. No Deriv token or trading credential belongs in frontend configuration.
+Set `NEXT_PUBLIC_API_BASE_URL` to the FastAPI origin and `NEXT_PUBLIC_API_PREFIX` to the same path configured by backend `BT_API_PREFIX` (default `/api/v1`). The dashboard polls its market views on a short interval. The Phase 0 catalogue change removes forced provider discovery from normal polling and uses a server-side cache with a configurable refresh interval (`BT_MARKET_CATALOGUE_REFRESH_SECONDS`, default 300 seconds); this behavior is not in production until PR #12 is released. Include the frontend origin in backend `BT_ALLOWED_ORIGINS`. The browser calls only the FastAPI API; live ticks are proxied by the backend using SSE. No Deriv token or trading credential belongs in frontend configuration.
 
 See [frontend dashboard/API behavior](docs/FRONTEND_MARKET_INTELLIGENCE.md).

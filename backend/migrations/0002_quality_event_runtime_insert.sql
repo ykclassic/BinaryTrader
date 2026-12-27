@@ -1,4 +1,4 @@
--- Grant the market-data runtime role the minimum access required to record
+-- Least-privilege insert grant for the production market-data runtime role.
 -- normalized quality events. It deliberately receives no read, update or delete
 -- permission on this audit table.
 BEGIN;

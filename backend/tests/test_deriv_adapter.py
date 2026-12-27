@@ -586,8 +586,18 @@ async def test_same_symbol_consumers_share_one_provider_subscription(
             }
         )
     )
+    # Consume the initial response tick before asserting fan-out of a later tick.
+    await asyncio.wait_for(first_ticks.get(), timeout=1)
+    await fake_socket.messages.put(
+        json.dumps(
+            {
+                "msg_type": "tick",
+                "tick": {"symbol": "1HZ100V", "quote": "1.27", "epoch": 1767225604},
+            }
+        )
+    )
+    await asyncio.wait_for(first_ticks.get(), timeout=1)
     await asyncio.wait_for(second_ticks.get(), timeout=1)
-    assert await asyncio.wait_for(first_ticks.get(), timeout=1)
 
     first.cancel()
     await asyncio.gather(first, return_exceptions=True)

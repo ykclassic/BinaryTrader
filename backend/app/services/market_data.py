@@ -155,6 +155,14 @@ class MarketDataService:
         self._tasks[symbol] = task
         return task
 
+    def watch_task_status(self, symbols: Sequence[str]) -> dict[str, bool]:
+        """Return whether each configured symbol has a live ingestion task."""
+        statuses: dict[str, bool] = {}
+        for symbol in symbols:
+            task = self._tasks.get(symbol)
+            statuses[symbol] = task is not None and not task.done()
+        return statuses
+
     async def _iter_ticks_with_timeout(self, symbol: str) -> AsyncIterator[Tick]:
         """Reconnect a silent stream instead of waiting indefinitely for another tick."""
         iterator = self.adapter.subscribe_ticks(symbol).__aiter__()

@@ -107,6 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     reconnect_initial_seconds=resolved.market_reconnect_initial_seconds,
                     reconnect_max_seconds=resolved.market_reconnect_max_seconds,
                     persistence=repository,
+                    catalogue_refresh_seconds=resolved.market_catalogue_refresh_seconds,
                 )
                 application.state.market_data_service = service
                 owns_service = True

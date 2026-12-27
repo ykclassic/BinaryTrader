@@ -2,6 +2,7 @@
 
 - Repository: `ykclassic/BinaryTrader`
 - Review date: 2026-12-27
+- Last verified: 2026-12-27 UTC
 - Baseline `main`: `576f18ad319a92f8081a99761b43c6a31ab4f5e3`
 - Scope: public market-data ingestion and persistence only
 - Trading execution: disabled; no demo or live orders

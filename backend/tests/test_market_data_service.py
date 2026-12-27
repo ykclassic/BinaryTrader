@@ -467,9 +467,9 @@ async def test_watch_task_status_reports_running_stopped_and_missing_symbols() -
     service = MarketDataService(ContractFixtureAdapter())
     running = asyncio.create_task(asyncio.Event().wait())
     stopped = asyncio.create_task(asyncio.sleep(0))
+    await stopped
     service._tasks["RUNNING"] = running
     service._tasks["STOPPED"] = stopped
-    await asyncio.sleep(0)
 
     assert service.watch_task_status(("RUNNING", "STOPPED", "MISSING")) == {
         "RUNNING": True,

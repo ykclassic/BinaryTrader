@@ -375,3 +375,38 @@ async def test_market_service_does_not_count_deduplicated_tick_as_inserted() -> 
     assert service.accepted_tick_count == 1
     assert service.inserted_tick_count == 0
     await service.close()
+
+@pytest.mark.asyncio
+async def test_catalogue_cache_refreshes_after_ttl_and_coalesces_concurrent_reads() -> None:
+    class CountingDiscoveryAdapter(ContractFixtureAdapter):
+        def __init__(self) -> None:
+            self.discovery_calls = 0
+
+        async def list_active_instruments(self) -> Sequence[Instrument]:
+            self.discovery_calls += 1
+            return await super().list_active_instruments()
+
+    adapter = CountingDiscoveryAdapter()
+    service = MarketDataService(adapter, catalogue_refresh_seconds=0.01)
+    await service.start()
+    assert adapter.discovery_calls == 1
+
+    await service.list_instruments()
+    assert adapter.discovery_calls == 1
+
+    await asyncio.sleep(0.02)
+    await asyncio.gather(
+        service.list_instruments(),
+        service.list_instruments(),
+        service.list_instruments(),
+    )
+    assert adapter.discovery_calls == 2
+    await service.close()
+
+
+def test_service_rejects_invalid_catalogue_refresh_duration() -> None:
+    with pytest.raises(ValueError, match="Catalogue refresh"):
+        MarketDataService(
+            ContractFixtureAdapter(),
+            catalogue_refresh_seconds=0,
+        )

@@ -36,18 +36,24 @@ class MarketDataService:
         reconnect_max_seconds: float = 30.0,
         reconnect_stable_seconds: float = 60.0,
         persistence: MarketDataPersistence | None = None,
+        catalogue_refresh_seconds: float = 300.0,
     ) -> None:
         if reconnect_initial_seconds <= 0 or reconnect_max_seconds < reconnect_initial_seconds:
             raise ValueError("Reconnect backoff bounds are invalid.")
         if reconnect_stable_seconds <= 0:
             raise ValueError("Reconnect stable duration must be positive.")
+        if catalogue_refresh_seconds <= 0:
+            raise ValueError("Catalogue refresh duration must be positive.")
         self.adapter = adapter
         self.monitor = FeedMonitor(adapter.metadata.provider, stale_after_seconds)
         self.reconnect_initial = reconnect_initial_seconds
         self.reconnect_max = reconnect_max_seconds
         self.reconnect_stable_seconds = reconnect_stable_seconds
         self.persistence = persistence
+        self.catalogue_refresh_seconds = catalogue_refresh_seconds
         self._instruments: tuple[Instrument, ...] = ()
+        self._catalogue_refreshed_at: float | None = None
+        self._catalogue_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
         self.accepted_tick_count = 0
@@ -62,6 +68,7 @@ class MarketDataService:
             self._instruments = tuple(await self.adapter.list_active_instruments())
             if self.persistence is not None:
                 await self.persistence.upsert_instruments(self._instruments)
+            self._catalogue_refreshed_at = time.monotonic()
         except Exception:
             self.monitor.mark_degraded()
             raise
@@ -77,22 +84,42 @@ class MarketDataService:
         await self.adapter.close()
 
     async def list_instruments(self, refresh: bool = False) -> Sequence[Instrument]:
-        """Return the cached catalogue or refresh discovery without mutating feed state.
+        """Return cached instruments and refresh the provider catalogue at a bounded TTL.
 
-        Instrument discovery is a control-plane operation. It may reconnect or
-        query provider metadata, but it does not prove that the live tick stream
-        is connecting, healthy, or degraded. FeedMonitor transitions are owned
-        by service startup and the live subscription lifecycle only.
+        Explicit refresh requests remain supported, but concurrent callers share
+        the refresh already in progress. Ordinary dashboard polling therefore
+        reads the cache and cannot trigger a provider-wide request every few seconds.
         """
-        if refresh or not self._instruments:
-            await self.adapter.connect()
-            self._instruments = tuple(await self.adapter.list_active_instruments())
-            if self.persistence is not None:
-                try:
-                    await self.persistence.upsert_instruments(self._instruments)
-                except PersistenceError:
-                    self.monitor.mark_degraded()
-                    raise
+        requested_refresh_at = self._catalogue_refreshed_at
+        refresh_due = (
+            not self._instruments
+            or self._catalogue_refreshed_at is None
+            or time.monotonic() - self._catalogue_refreshed_at
+            >= self.catalogue_refresh_seconds
+        )
+        if refresh or refresh_due:
+            async with self._catalogue_lock:
+                refresh_due = (
+                    not self._instruments
+                    or self._catalogue_refreshed_at is None
+                    or time.monotonic() - self._catalogue_refreshed_at
+                    >= self.catalogue_refresh_seconds
+                )
+                force_refresh = (
+                    refresh
+                    and self._catalogue_refreshed_at == requested_refresh_at
+                )
+                if force_refresh or refresh_due:
+                    await self.adapter.connect()
+                    instruments = tuple(await self.adapter.list_active_instruments())
+                    if self.persistence is not None:
+                        try:
+                            await self.persistence.upsert_instruments(instruments)
+                        except PersistenceError:
+                            self.monitor.mark_degraded()
+                            raise
+                    self._instruments = instruments
+                    self._catalogue_refreshed_at = time.monotonic()
         return self._instruments
 
     async def get_feed_status(self) -> FeedStatus:

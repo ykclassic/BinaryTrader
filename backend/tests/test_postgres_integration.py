@@ -275,6 +275,7 @@ async def test_tick_deduplication_and_checkpoint_rollback_are_atomic(
     instrument_id: int | None = None
     try:
         await repository.upsert_instruments((instrument,))
+        assert await runtime_pool.fetchval("SELECT current_user") == "binarytrader_app"
         source_id = repository._source_ids[provider]
         instrument_id = repository._instrument_ids[(provider, symbol)]
 

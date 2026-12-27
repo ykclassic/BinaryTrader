@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     market_data_enabled: bool = False
     deriv_public_ws_url: str = Field(default=DEFAULT_DERIV_WS_URL, min_length=1)
     market_stale_after_seconds: float = Field(default=3.0, gt=0, le=300)
+    market_catalogue_refresh_seconds: float = Field(default=300.0, gt=0, le=86400)
     market_reconnect_initial_seconds: float = Field(default=1.0, gt=0, le=60)
     market_reconnect_max_seconds: float = Field(default=30.0, gt=0, le=300)
     market_watch_symbols: tuple[str, ...] = ()

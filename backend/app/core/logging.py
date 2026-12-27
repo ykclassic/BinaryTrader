@@ -3,7 +3,6 @@ import datetime
 import json
 import logging
 
-
 SAFE_EXTRA_FIELDS = (
     "request_id",
     "method",

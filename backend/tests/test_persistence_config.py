@@ -39,3 +39,14 @@ def test_persistence_accepts_explicit_secure_configuration() -> None:
 def test_database_pool_bounds_are_validated() -> None:
     with pytest.raises(ValidationError, match="database_pool_max_size"):
         Settings(database_pool_min_size=4, database_pool_max_size=2)
+
+
+def test_catalogue_refresh_interval_is_configurable_and_bounded() -> None:
+    settings = Settings(market_catalogue_refresh_seconds=120)
+    assert settings.market_catalogue_refresh_seconds == 120
+
+    with pytest.raises(ValidationError):
+        Settings(market_catalogue_refresh_seconds=0)
+
+    with pytest.raises(ValidationError):
+        Settings(market_catalogue_refresh_seconds=86401)

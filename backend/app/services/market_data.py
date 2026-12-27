@@ -64,6 +64,7 @@ class MarketDataService:
         self._catalogue_refreshed_at: float | None = None
         self._catalogue_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._active_quality_events: set[tuple[str, str]] = set()
         self._stopping = False
         self.accepted_tick_count = 0
         self.inserted_tick_count = 0
@@ -206,26 +207,32 @@ class MarketDataService:
                     accepted, quality_issue = self.monitor.evaluate_tick(tick)
                     if not accepted:
                         if quality_issue is not None and self.persistence is not None:
-                            try:
-                                await self.persistence.persist_quality_event(
-                                    tick,
-                                    quality_issue.event_type,
-                                    quality_issue.severity,
-                                    quality_issue.details,
-                                )
-                            except PersistenceError:
-                                self.monitor.mark_degraded()
-                                logger.error(
-                                    "market_quality_event_persistence_stopped",
-                                    extra={
-                                        "symbol": symbol,
-                                        "event_type": quality_issue.event_type,
-                                    },
-                                    exc_info=False,
-                                )
-                                return
+                            issue_key = (symbol, quality_issue.event_type)
+                            # Persist once per continuous anomaly episode. Repeated
+                            # bad ticks must not create an unbounded event flood.
+                            if issue_key not in self._active_quality_events:
+                                try:
+                                    await self.persistence.persist_quality_event(
+                                        tick,
+                                        quality_issue.event_type,
+                                        quality_issue.severity,
+                                        quality_issue.details,
+                                    )
+                                except PersistenceError:
+                                    self.monitor.mark_degraded()
+                                    logger.error(
+                                        "market_quality_event_persistence_stopped",
+                                        extra={
+                                            "symbol": symbol,
+                                            "event_type": quality_issue.event_type,
+                                        },
+                                        exc_info=False,
+                                    )
+                                    return
+                                self._active_quality_events.add(issue_key)
                         continue
 
+                    self._active_quality_events.discard((symbol, "out_of_order_tick"))
                     self.accepted_tick_count += 1
                     if self.persistence is not None:
                         try:

@@ -504,6 +504,13 @@ async def test_market_service_persists_out_of_order_tick_quality_event() -> None
                     provider_timestamp=now - timedelta(seconds=1),
                     received_at=datetime.now(UTC),
                 )
+                yield Tick(
+                    provider="fixture",
+                    symbol=symbol,
+                    quote=Decimal("1.23"),
+                    provider_timestamp=now - timedelta(seconds=2),
+                    received_at=datetime.now(UTC),
+                )
                 await asyncio.Event().wait()
 
             return stream()

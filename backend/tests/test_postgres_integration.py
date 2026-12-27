@@ -120,6 +120,7 @@ async def test_quality_event_uses_insert_only_runtime_grants(
     try:
         assert await runtime_pool.fetchval("SELECT current_user") == "binarytrader_app"
         await repository.upsert_instruments((instrument,))
+        assert await runtime_pool.fetchval("SELECT current_user") == "binarytrader_app"
         source_id = repository._source_ids[provider]
         instrument_id = repository._instrument_ids[(provider, symbol)]
 

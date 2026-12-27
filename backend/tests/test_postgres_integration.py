@@ -70,11 +70,16 @@ async def postgres_pools() -> AsyncIterator[tuple[asyncpg.Pool, asyncpg.Pool]]:
     async def assume_runtime_role(runtime_connection: asyncpg.Connection) -> None:
         await runtime_connection.execute("SET ROLE binarytrader_app")
 
+    async def reset_runtime_role(runtime_connection: asyncpg.Connection) -> None:
+        await runtime_connection.reset()
+        await runtime_connection.execute("SET ROLE binarytrader_app")
+
     runtime_pool = await asyncpg.create_pool(
         database_url,
         min_size=1,
         max_size=2,
         init=assume_runtime_role,
+        reset=reset_runtime_role,
     )
     try:
         yield owner_pool, runtime_pool

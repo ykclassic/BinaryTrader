@@ -77,7 +77,7 @@ Recent application logs (2026-12-27 around 09:45–09:47 UTC) show HTTP 200 resp
 - `GET /api/v1/market/feed-status`
 - `GET /api/v1/market/instruments/1HZ100V/stream`
 
-No error or warning log records were returned for the inspected 09:30–09:47 UTC interval. Render CPU and memory metrics returned recent data; HTTP request and latency metrics were empty. These observations confirm the current process is serving requests, but they do not establish 24-hour reliability.
+No error or warning log records were returned for the inspected 09:30–09:47 UTC interval. Render CPU and memory metrics returned recent data; HTTP request and latency metrics were empty. These observations confirm the current process is serving requests, but they do not establish 24-hour reliability. The earlier scheduled run #32 did emit a generic `deriv_subscription_cleanup_failed` warning. The deployed `main` formatter serializes only HTTP request extras, while the Phase 0 branch adds an allowlist for provider diagnostics; those fields will become visible only after the Phase 0 backend code is merged and deployed.
 
 The new `GET /api/v1/health/dependencies` route from PR #13 has not been observed in production logs and is not part of the currently deployed main commit. Database/provider/worker dependency health for the Phase 0 implementation is therefore **not production-verified**.
 
@@ -115,7 +115,7 @@ The existing GitHub Actions schedule is a bounded five-minute run every six hour
 
 `5 minutes / 360 minutes × 100 = 1.3889%` (approximately 1.39%), assuming each scheduled run completes.
 
-This schedule is not a continuous archive. Recent tick growth in Neon is evidence of active writes during the observation window, but it is not a substitute for a controlled 24-hour soak or proof of 24/7 availability.
+This schedule is not a continuous archive. Latest inspected scheduled run #32 completed successfully on 2026-12-27: 300 accepted ticks, 299 inserted ticks, zero reconnects, final tick age 0.887 seconds against a 3-second threshold. It still logged the generic unsubscribe-cleanup warning after the runner completed. Recent tick growth in Neon is evidence of active writes during the observation window, but it is not a substitute for a controlled 24-hour soak or proof of 24/7 availability.
 
 Render is a Free web service and auto-deploys from main. The current API process also hosts in-process market-data tasks. This is not an independently managed background worker. The Phase 1 plan correctly targets a separate worker with a singleton lease/advisory lock, bounded queues, backpressure, transactional tick/checkpoint writes, graceful shutdown and observable heartbeat/freshness.
 
